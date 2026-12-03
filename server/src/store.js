@@ -1,4 +1,4 @@
-// In-memory store for connected devices and active signaling sessions
+// In-memory store for connected devices and their sockets
 
 const MAX_ID_LENGTH = 64;
 const MAX_NAME_LENGTH = 80;
@@ -30,7 +30,6 @@ function sanitizeDevice(device, ip) {
 class Store {
   constructor() {
     this.devices = new Map(); // deviceId -> Device
-    this.sessions = new Map(); // sessionId -> Session
     this.sockets = new Map(); // deviceId -> WebSocket
     this.deviceExpiryMs = 60000; // 60 seconds heartbeat timeout
   }
@@ -82,11 +81,6 @@ class Store {
     if (socket && this.sockets.get(deviceId) !== socket) return false;
     this.devices.delete(deviceId);
     this.sockets.delete(deviceId);
-    for (const [sessionId, session] of this.sessions.entries()) {
-      if (session.initiatorId === deviceId || session.receiverId === deviceId) {
-        this.sessions.delete(sessionId);
-      }
-    }
     return true;
   }
 
@@ -102,37 +96,6 @@ class Store {
       if (id !== excludeDeviceId) result.push(dev);
     }
     return result;
-  }
-
-  createSession(initiatorId, receiverId) {
-    const sessionId = `sess_${initiatorId}_${receiverId}_${Date.now()}`;
-    const session = {
-      id: sessionId,
-      initiatorId,
-      receiverId,
-      state: 'initiating',
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    };
-    this.sessions.set(sessionId, session);
-    return session;
-  }
-
-  getSession(sessionId) {
-    return this.sessions.get(sessionId);
-  }
-
-  updateSessionState(sessionId, state) {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.state = state;
-      session.updatedAt = Date.now();
-    }
-    return session;
-  }
-
-  listSessions() {
-    return Array.from(this.sessions.values());
   }
 }
 

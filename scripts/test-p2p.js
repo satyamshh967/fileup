@@ -1,134 +1,153 @@
+#!/usr/bin/env node
 /**
- * Automated End-to-End Simulation Test
- * Validates Signaling Server APIs, Device Discovery, Offer/Answer Exchange, and Python Compression.
+ * Signaling smoke test. Needs the server running (npm run start:server).
+ *
+ * Connects two fake devices over WebSocket and checks registration, the peer
+ * list, offer/answer/ICE relay, that a sender cannot spoof `from`, and that a
+ * second connection with the same device id replaces the first.
+ * Optionally pings the Python compression service if it is running.
+ *
+ *   node scripts/test-p2p.js [http://host:3001]
  */
 
-const http = require('http');
+const path = require('path');
 
-function postJson(url, payload) {
+const SERVER = (process.argv[2] || process.env.SIGNAL_URL || 'http://127.0.0.1:3001').replace(/\/$/, '');
+const WS_URL = SERVER.replace(/^http/, 'ws');
+const PYTHON_SERVICE = process.env.COMPRESSION_URL || 'http://127.0.0.1:5050';
+
+// Node 22+ ships a WebSocket client; older versions use the server's `ws` package.
+const WebSocketImpl = globalThis.WebSocket || require(path.join(__dirname, '..', 'server', 'node_modules', 'ws'));
+
+let failures = 0;
+function check(name, ok, detail = '') {
+  if (!ok) failures++;
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+}
+
+/** A fake device: a socket plus a queue of the messages it has received. */
+function connect(device) {
   return new Promise((resolve, reject) => {
-    const parsed = new URL(url);
-    const postData = JSON.stringify(payload);
+    const ws = new WebSocketImpl(WS_URL);
+    const inbox = [];
+    const waiters = [];
+    const timer = setTimeout(() => reject(new Error(`Could not connect to ${WS_URL}`)), 5000);
 
-    const req = http.request({
-      hostname: parsed.hostname,
-      port: parsed.port,
-      path: parsed.pathname,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(postData)
+    const client = {
+      ws,
+      inbox,
+      closed: null,
+      send: (msg) => ws.send(JSON.stringify(msg)),
+      /** Resolves with the next message matching `pred`, or null after `ms`. */
+      next(pred, ms = 3000) {
+        const idx = inbox.findIndex(pred);
+        if (idx >= 0) return Promise.resolve(inbox.splice(idx, 1)[0]);
+        return new Promise((res) => {
+          const w = { pred, res };
+          waiters.push(w);
+          setTimeout(() => {
+            const i = waiters.indexOf(w);
+            if (i >= 0) {
+              waiters.splice(i, 1);
+              res(null);
+            }
+          }, ms);
+        });
+      },
+      close: () => ws.close()
+    };
+
+    ws.onopen = () => {
+      clearTimeout(timer);
+      client.send({ type: 'register', device });
+      resolve(client);
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error(`Could not connect to ${WS_URL}. Is the server running?`));
+    };
+    ws.onclose = (ev) => {
+      client.closed = ev.code;
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString());
+      const w = waiters.find((x) => x.pred(msg));
+      if (w) {
+        waiters.splice(waiters.indexOf(w), 1);
+        w.res(msg);
+      } else {
+        inbox.push(msg);
       }
-    }, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          resolve({ status: res.statusCode, body: JSON.parse(data) });
-        } catch (e) {
-          resolve({ status: res.statusCode, raw: data });
-        }
-      });
-    });
-
-    req.on('error', reject);
-    req.write(postData);
-    req.end();
+    };
   });
 }
 
-function getJson(url) {
-  return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => {
-        try {
-          resolve({ status: res.statusCode, body: JSON.parse(data) });
-        } catch (e) {
-          resolve({ status: res.statusCode, raw: data });
-        }
-      });
-    }).on('error', reject);
-  });
-}
+async function main() {
+  console.log(`Signaling smoke test against ${SERVER}\n`);
+  const suffix = Date.now().toString(36);
+  const devA = { id: `test_a_${suffix}`, name: 'Test Laptop', type: 'desktop', browser: 'Chrome', os: 'Windows' };
+  const devB = { id: `test_b_${suffix}`, name: 'Test Phone', type: 'mobile', browser: 'Safari', os: 'iOS' };
 
-async function runTests() {
-  console.log('========================================================');
-  console.log('   Running FileUp P2P End-to-End Integration Tests');
-  console.log('========================================================\n');
+  const health = await fetch(`${SERVER}/api/health`).then((r) => r.json());
+  check('health endpoint', health.status === 'ok');
 
-  const SIGNAL_SERVER = 'http://127.0.0.1:3001';
-  const PYTHON_SERVICE = 'http://127.0.0.1:5000';
-
-  // 1. Health check signaling server
-  console.log('[Test 1] Checking Signaling Server Health...');
-  const healthRes = await getJson(`${SIGNAL_SERVER}/api/health`);
-  console.log('  -> Response:', healthRes.body);
-  if (healthRes.status !== 200) throw new Error('Signaling health check failed');
-
-  // 2. Register Device A and Device B
-  console.log('\n[Test 2] Registering Device A (Alice) & Device B (Bob)...');
-  const devA = { id: 'dev_alice_001', name: 'Alice Laptop', type: 'desktop', browser: 'Chrome', os: 'Windows' };
-  const devB = { id: 'dev_bob_002', name: 'Bob Phone', type: 'mobile', browser: 'Safari', os: 'iOS' };
-
-  const regA = await postJson(`${SIGNAL_SERVER}/signal/register`, devA);
-  const regB = await postJson(`${SIGNAL_SERVER}/signal/register`, devB);
-  console.log('  -> Alice Registered:', regA.body.device.name);
-  console.log('  -> Bob Registered:  ', regB.body.device.name);
-
-  // 3. Query Discovered Peers
-  console.log('\n[Test 3] Verifying Device Discovery List...');
-  const peersRes = await getJson(`${SIGNAL_SERVER}/signal/peers`);
-  console.log(`  -> Found ${peersRes.body.peers.length} active peers:`, peersRes.body.peers.map(p => p.name));
-
-  // 4. Offer / Answer Signaling Handshake
-  console.log('\n[Test 4] Simulating WebRTC Offer / Answer Handshake...');
-  const fakeOfferSdp = { type: 'offer', sdp: 'v=0\r\no=Alice 12345 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' };
-  const offerRes = await postJson(`${SIGNAL_SERVER}/signal/offer`, {
-    from: devA.id,
-    to: devB.id,
-    sdp: fakeOfferSdp,
-    metadata: { fileName: 'test-document.pdf', fileSize: 1048576 }
-  });
-  console.log('  -> Offer dispatched:', offerRes.body);
-
-  const fakeAnswerSdp = { type: 'answer', sdp: 'v=0\r\no=Bob 67890 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' };
-  const answerRes = await postJson(`${SIGNAL_SERVER}/signal/answer`, {
-    from: devB.id,
-    to: devA.id,
-    sdp: fakeAnswerSdp
-  });
-  console.log('  -> Answer dispatched:', answerRes.body);
-
-  // 5. ICE Candidate Exchange
-  console.log('\n[Test 5] Simulating ICE Candidate Exchange...');
-  const iceRes = await postJson(`${SIGNAL_SERVER}/signal/ice-candidate`, {
-    from: devA.id,
-    to: devB.id,
-    candidate: { candidate: 'candidate:1 1 UDP 2130706431 192.168.1.15 50000 typ host', sdpMid: '0', sdpMLineIndex: 0 }
-  });
-  console.log('  -> ICE candidate exchanged:', iceRes.body);
-
-  // 6. Test Python Compression Service
-  console.log('\n[Test 6] Testing Python Compression Service...');
+  const a = await connect(devA);
+  const b = await connect(devB);
   try {
-    const pyHealth = await getJson(`${PYTHON_SERVICE}/health`);
-    console.log('  -> Python service active:', pyHealth.body);
+    const regA = await a.next((m) => m.type === 'registered');
+    const regB = await b.next((m) => m.type === 'registered');
+    check('both devices registered', !!regA && !!regB);
+    check('registration echoes no email/user secrets', regA && !JSON.stringify(regA).includes('@'));
 
-    const testPayload = JSON.stringify({ message: 'Offline-First WebRTC P2P Transfer' });
-    const pyChecksum = await postJson(`${PYTHON_SERVICE}/checksum`, { data: testPayload });
-    console.log('  -> SHA-256 Checksum computed:', pyChecksum.body.sha256);
-  } catch (err) {
-    console.log('  -> (Python service optional / tested separately in unit tests)');
+    const peers = await fetch(`${SERVER}/signal/peers?exclude=${devA.id}`).then((r) => r.json());
+    check('peer list includes the other device', peers.peers.some((p) => p.id === devB.id));
+
+    // Offer A -> B, with a forged `from`: the server must overwrite it.
+    a.send({ type: 'offer', to: devB.id, from: 'someone_else', sdp: { type: 'offer', sdp: 'v=0' }, session: 's1' });
+    const offer = await b.next((m) => m.type === 'offer');
+    check('offer relayed', !!offer && offer.sdp && offer.sdp.sdp === 'v=0');
+    check('forged sender replaced by real one', offer && offer.from === devA.id, offer && offer.from);
+
+    b.send({ type: 'answer', to: devA.id, sdp: { type: 'answer', sdp: 'v=0' } });
+    const answer = await a.next((m) => m.type === 'answer');
+    check('answer relayed', !!answer && answer.from === devB.id);
+
+    a.send({ type: 'ice-candidate', to: devB.id, candidate: { candidate: 'candidate:1 1 UDP 1 10.0.0.2 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 } });
+    const ice = await b.next((m) => m.type === 'ice-candidate');
+    check('ICE candidate relayed', !!ice && ice.from === devA.id);
+
+    const legacy = await fetch(`${SERVER}/signal/offer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: devA.id, to: devB.id, sdp: {} })
+    });
+    check('unauthenticated REST relay is gone', legacy.status === 404, `HTTP ${legacy.status}`);
+
+    // Same device id connects again (e.g. a second tab): the old socket is told and closed.
+    const a2 = await connect(devA);
+    const replaced = await a.next((m) => m.type === 'replaced');
+    check('older connection for same id is replaced', !!replaced);
+    await a2.next((m) => m.type === 'registered');
+    b.send({ type: 'offer', to: devA.id, sdp: { type: 'offer', sdp: 'v=1' } });
+    check('messages go to the newest connection', !!(await a2.next((m) => m.type === 'offer')));
+    a2.close();
+  } finally {
+    a.close();
+    b.close();
   }
 
-  console.log('\n========================================================');
-  console.log('  [PASS] All P2P Signaling & Discovery Tests Successful!');
-  console.log('========================================================\n');
+  try {
+    const py = await fetch(`${PYTHON_SERVICE}/health`, { signal: AbortSignal.timeout(1500) }).then((r) => r.json());
+    console.log(`\n  (optional) Python compression service is up: ${JSON.stringify(py)}`);
+  } catch {
+    console.log(`\n  (optional) Python compression service not running at ${PYTHON_SERVICE}; skipped`);
+  }
+
+  console.log(failures ? `\n${failures} check(s) failed` : '\nAll signaling checks passed');
+  process.exitCode = failures ? 1 : 0;
 }
 
-runTests().catch(err => {
-  console.error('\n[FAIL] Test Error:', err.message);
-  process.exit(1);
+main().catch((err) => {
+  console.error(`\nFAIL: ${err.message}`);
+  process.exitCode = 1;
 });

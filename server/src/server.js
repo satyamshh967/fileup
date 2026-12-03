@@ -23,8 +23,7 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     service: 'FileUp P2P Signaling Server',
     uptime: process.uptime(),
-    activeDevices: store.listDevices().length,
-    activeSessions: store.listSessions().length
+    activeDevices: store.listDevices().length
   });
 });
 
