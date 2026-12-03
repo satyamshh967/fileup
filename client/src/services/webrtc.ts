@@ -6,8 +6,10 @@
  *    sides own the same channel and either side can (re)connect.
  *  - "Perfect negotiation": one side is polite (lower device id). Offer collisions are
  *    resolved instead of throwing, so two devices sending to each other at once is safe.
- *  - Every signaling message carries this page's `session`. When a peer's session changes
- *    (it reloaded), the stale connection is dropped and a fresh one is built.
+ *  - Every signaling message carries this page's `session` and the sending connection's
+ *    `conn` id. When either changes on the other side (it reloaded, or replaced a stalled
+ *    connection) our side is rebuilt to match, and messages for an old connection are dropped.
+ *  - A connection that makes no progress for a few seconds is replaced (see connect()).
  *  - No STUN/TURN servers: on a LAN the browser's host candidates are enough, and nothing
  *    is sent to third parties.
  *
@@ -25,6 +27,9 @@ import { CHUNK_SIZE, ControlMessage, decodeFrame, encodeFrame, parseControlMessa
 const BUFFER_HIGH = 1024 * 1024;
 const BUFFER_LOW = 256 * 1024;
 const CONNECT_TIMEOUT_MS = 20_000;
+// A healthy LAN connection opens in well under a second. If ICE hasn't even started
+// after this long, the connection is replaced (polite side waits twice as long).
+const STALL_MS = 4_000;
 const PROGRESS_INTERVAL_MS = 200;
 
 const RTC_CONFIG: RTCConfiguration = { iceServers: [] };
@@ -43,10 +48,14 @@ export interface SendOptions {
 interface PeerState {
   pc: RTCPeerConnection;
   channel: RTCDataChannel;
+  /** Id of this RTCPeerConnection, sent with every signaling message. */
+  conn: string;
+  createdAt: number;
   polite: boolean;
   makingOffer: boolean;
   ignoreOffer: boolean;
   remoteSession?: string;
+  remoteConn?: string;
   openWaiters: Array<{ resolve: (c: RTCDataChannel) => void; reject: (e: Error) => void }>;
   inbox: Promise<void>;
 }
@@ -127,18 +136,24 @@ export class WebRTCManager {
     this.signalChains.set(peerId, next);
   }
 
-  private getPeer(peerId: string, remoteSession?: string): PeerState {
+  /**
+   * The connection state for a peer, created if needed. `remote` is the sender of the
+   * signaling message being handled: if it comes from a different page or connection than
+   * the one ours is paired with, ours is rebuilt to pair with the new one.
+   */
+  private getPeer(peerId: string, remote?: { session?: string; conn?: string }): PeerState {
     let peer = this.peers.get(peerId);
-    if (peer && remoteSession && peer.remoteSession && peer.remoteSession !== remoteSession) {
-      this.closePeer(peerId, 'Device reconnected');
-      peer = undefined;
+    if (peer && remote?.session && peer.remoteSession && peer.remoteSession !== remote.session) {
+      peer = this.resetPeer(peerId, 'Device reconnected');
+    } else if (peer && remote?.conn && peer.remoteConn && peer.remoteConn !== remote.conn) {
+      peer = this.resetPeer(peerId, 'Reconnecting');
     }
     if (peer && (peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'closed')) {
-      this.closePeer(peerId, 'Connection failed');
-      peer = undefined;
+      peer = this.resetPeer(peerId, 'Connection failed');
     }
     if (peer) {
-      if (remoteSession) peer.remoteSession = remoteSession;
+      if (remote?.session) peer.remoteSession = remote.session;
+      if (remote?.conn) peer.remoteConn = remote.conn;
       return peer;
     }
 
@@ -149,26 +164,29 @@ export class WebRTCManager {
     const state: PeerState = {
       pc,
       channel,
+      conn: randomId(6),
+      createdAt: Date.now(),
       polite: this.localDeviceId < peerId,
       makingOffer: false,
       ignoreOffer: false,
-      remoteSession,
+      remoteSession: remote?.session,
+      remoteConn: remote?.conn,
       openWaiters: [],
       inbox: Promise.resolve()
     };
     this.peers.set(peerId, state);
+    const signal = (msg: Record<string, unknown>) =>
+      signalingService.send({ ...msg, to: peerId, session: this.session, conn: state.conn });
 
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate) {
-        signalingService.send({ type: 'ice-candidate', to: peerId, candidate, session: this.session });
-      }
+      if (candidate && this.peers.get(peerId) === state) signal({ type: 'ice-candidate', candidate });
     };
 
     pc.onnegotiationneeded = async () => {
       try {
         state.makingOffer = true;
         await pc.setLocalDescription();
-        signalingService.send({ type: 'offer', to: peerId, sdp: pc.localDescription, session: this.session });
+        if (this.peers.get(peerId) === state) signal({ type: 'offer', sdp: pc.localDescription });
       } catch (err) {
         console.warn('[WebRTC] Failed to create offer:', err);
       } finally {
@@ -204,9 +222,13 @@ export class WebRTCManager {
     const desc: RTCSessionDescriptionInit = data.sdp;
     if (!desc?.type) return;
 
-    if (desc.type === 'answer' && !this.peers.has(peerId)) return; // stale answer
+    if (desc.type === 'answer') {
+      // Only an answer to our current connection's offer is meaningful.
+      const current = this.peers.get(peerId);
+      if (!current || (data.answerTo && data.answerTo !== current.conn)) return;
+    }
 
-    let peer = this.getPeer(peerId, data.session);
+    let peer = this.getPeer(peerId, { session: data.session, conn: data.conn });
     const offerCollision = desc.type === 'offer' && (peer.makingOffer || peer.pc.signalingState !== 'stable');
     peer.ignoreOffer = !peer.polite && offerCollision;
     if (peer.ignoreOffer) return;
@@ -216,14 +238,21 @@ export class WebRTCManager {
     } catch (err) {
       if (desc.type !== 'offer') throw err;
       // The old connection can't take this offer (e.g. the peer restarted): start fresh.
-      this.closePeer(peerId, 'Reconnecting');
-      peer = this.getPeer(peerId, data.session);
+      this.resetPeer(peerId, 'Reconnecting');
+      peer = this.getPeer(peerId, { session: data.session, conn: data.conn });
       await peer.pc.setRemoteDescription(desc);
     }
 
     if (desc.type === 'offer') {
       await peer.pc.setLocalDescription();
-      signalingService.send({ type: 'answer', to: peerId, sdp: peer.pc.localDescription, session: this.session });
+      signalingService.send({
+        type: 'answer',
+        to: peerId,
+        sdp: peer.pc.localDescription,
+        session: this.session,
+        conn: peer.conn,
+        answerTo: data.conn
+      });
     }
   }
 
@@ -231,6 +260,9 @@ export class WebRTCManager {
     const peer = this.peers.get(data.from);
     if (!peer || !data.candidate) return;
     if (data.session && peer.remoteSession && data.session !== peer.remoteSession) return;
+    // Candidates belong to one remote connection; drop those from any other (or from one we
+    // haven't seen a description from yet, which can only be an old one).
+    if (data.conn && data.conn !== peer.remoteConn) return;
     try {
       await peer.pc.addIceCandidate(data.candidate);
     } catch (err) {
@@ -249,13 +281,34 @@ export class WebRTCManager {
       const timer = setTimeout(() => {
         this.closePeer(peerId, 'Could not reach the device (timed out)');
       }, CONNECT_TIMEOUT_MS);
+
+      // Recovery for a stalled attempt. After an offer collision the side that rolled back
+      // sometimes never gathers ICE candidates (seen in Chromium), and that connection stays
+      // wedged even through an ICE restart. So a connection with no ICE progress is replaced
+      // outright; the other side sees the new `conn` and rebuilds too. The impolite side
+      // (which never rolls back) acts first, the polite side later, so they don't collide.
+      const stallAfter = peer.polite ? STALL_MS * 2 : STALL_MS;
+      const watchdog = setInterval(() => {
+        const current = this.peers.get(peerId);
+        if (!current || current.channel.readyState === 'open') return;
+        const ice = current.pc.iceConnectionState;
+        if (Date.now() - current.createdAt >= stallAfter && (ice === 'new' || ice === 'failed')) {
+          console.info(`[WebRTC] Connection to ${peerId} stalled (ICE ${ice}); replacing it`);
+          this.resetPeer(peerId, 'Reconnecting');
+        }
+      }, 1000);
+
+      const done = () => {
+        clearTimeout(timer);
+        clearInterval(watchdog);
+      };
       peer.openWaiters.push({
         resolve: (c) => {
-          clearTimeout(timer);
+          done();
           resolve(c);
         },
         reject: (e) => {
-          clearTimeout(timer);
+          done();
           reject(e);
         }
       });
@@ -263,6 +316,18 @@ export class WebRTCManager {
 
     this.connecting.set(peerId, promise);
     return promise;
+  }
+
+  /**
+   * Replaces a peer's connection with a fresh one. Anyone waiting for the connection to
+   * open keeps waiting on the new one instead of failing.
+   */
+  private resetPeer(peerId: string, reason: string): PeerState {
+    const waiters = this.peers.get(peerId)?.openWaiters.splice(0) ?? [];
+    this.closePeer(peerId, reason);
+    const fresh = this.getPeer(peerId);
+    fresh.openWaiters.push(...waiters);
+    return fresh;
   }
 
   private closePeer(peerId: string, reason: string) {
