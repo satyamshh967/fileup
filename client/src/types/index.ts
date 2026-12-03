@@ -22,7 +22,15 @@ export interface Device {
   user?: User | null;
 }
 
-export type TransferStatus = 'pending' | 'transferring' | 'paused' | 'completed' | 'failed';
+export type TransferStatus =
+  | 'incoming'      // receiver: waiting for the user to accept or decline
+  | 'pending'       // sender: connecting / waiting for the receiver to accept
+  | 'transferring'
+  | 'verifying'     // all chunks sent/received, checksum being verified
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
 export type TransferDirection = 'upload' | 'download';
 
 export interface Transfer {
@@ -45,25 +53,26 @@ export interface Transfer {
   blobUrl?: string;
   startTime: number;
   endTime?: number;
+  /** Receiver only: encrypted transfer whose key could not be derived from the current passphrase. */
+  needsPassphrase?: boolean;
+  /** Set when the file was gzip-compressed for transport and restored on arrival. */
+  wasCompressed?: boolean;
 }
 
 export interface TransferManifest {
+  version: 2;
   transferId: string;
   fileName: string;
   fileSize: number;
   fileType: string;
   totalChunks: number;
   chunkSize: number;
-  checksum?: string;
   isEncrypted: boolean;
-  iv?: string; // hex-encoded IV for AES-GCM
-}
-
-export interface ChunkMessage {
-  type: 'chunk';
-  transferId: string;
-  index: number;
-  data: string; // base64 or sent as binary buffer
+  /** Present when isEncrypted: per-transfer PBKDF2 salt (hex) and a key-check token (base64). */
+  encryption?: { salt: string; verifier: string };
+  /** Present when the payload is gzip of the original file. */
+  compression?: { algorithm: 'gzip'; originalName: string; originalType: string; originalSize: number };
+  senderName?: string;
 }
 
 export interface DiscoveredLANNode {
@@ -87,4 +96,8 @@ export interface SharedFileItem {
   fileObj?: File;
   isStarred?: boolean;
   isDeleted?: boolean;
+  /** Name of the device the file was received from (absent for local uploads). */
+  receivedFrom?: string;
+  /** Verified SHA-256 (hex) when known. */
+  checksum?: string;
 }

@@ -90,34 +90,46 @@ class StorageService {
     });
   }
 
-  async assembleFile(transferId: string, totalChunks: number, mimeType: string): Promise<Blob> {
+  /**
+   * Rebuilds the file from its chunks in order, feeding each chunk to `onChunk`
+   * (used for incremental hashing). Each chunk becomes its own Blob part so the
+   * browser can page large files to disk instead of holding one huge buffer.
+   */
+  async assembleFile(
+    transferId: string,
+    totalChunks: number,
+    mimeType: string,
+    onChunk?: (data: Uint8Array) => void
+  ): Promise<Blob> {
+    const parts: Blob[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const data = await this.getChunk(transferId, i);
+      if (!data) throw new Error(`Missing chunk ${i} during file assembly`);
+      onChunk?.(new Uint8Array(data));
+      parts.push(new Blob([data]));
+    }
+    return new Blob(parts, { type: mimeType });
+  }
+
+  /** Deletes chunks of transfers that were abandoned (no write for `maxAgeMs`). */
+  async clearStaleChunks(maxAgeMs: number): Promise<number> {
     const db = await this.initPromise;
-    return new Promise(async (resolve, reject) => {
-      try {
-        const tx = db.transaction(CHUNK_STORE, 'readonly');
-        const store = tx.objectStore(CHUNK_STORE);
-        const parts: ArrayBuffer[] = [];
-
-        for (let i = 0; i < totalChunks; i++) {
-          const req = store.get([transferId, i]);
-          const chunkData = await new Promise<ArrayBuffer>((res, rej) => {
-            req.onsuccess = () => {
-              if (req.result && req.result.data) {
-                res(req.result.data);
-              } else {
-                rej(new Error(`Missing chunk ${i} during file assembly`));
-              }
-            };
-            req.onerror = () => rej(req.error);
-          });
-          parts.push(chunkData);
+    const cutoff = Date.now() - maxAgeMs;
+    return new Promise((resolve, reject) => {
+      let removed = 0;
+      const tx = db.transaction(CHUNK_STORE, 'readwrite');
+      const req = tx.objectStore(CHUNK_STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        if ((cursor.value.timestamp ?? 0) < cutoff) {
+          cursor.delete();
+          removed++;
         }
-
-        const blob = new Blob(parts, { type: mimeType });
-        resolve(blob);
-      } catch (err) {
-        reject(err);
-      }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () => reject(tx.error);
     });
   }
 
@@ -134,11 +146,11 @@ class StorageService {
         if (cursor) {
           cursor.delete();
           cursor.continue();
-        } else {
-          resolve();
         }
       };
-      req.onerror = () => reject(req.error);
+      // Resolve on commit, not on the last cursor step, so the deletes are durable.
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
     });
   }
 }

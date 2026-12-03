@@ -16,9 +16,13 @@ import { QRScannerModal } from './components/QRScannerModal';
 import { AuthModal } from './components/AuthModal';
 import { HelpSupportModal } from './components/HelpSupportModal';
 import { ToastContainer, ToastMessage, ToastType } from './components/Toast';
-import { WebRTCManager } from './services/webrtc';
-import { signalingService } from './services/signaling';
+import { IncomingTransferModal } from './components/IncomingTransferModal';
+import { WebRTCManager, isSecureCryptoAvailable } from './services/webrtc';
+import { signalingService, ConnectionStatus } from './services/signaling';
 import { authService } from './services/auth';
+import { cryptoService } from './services/crypto';
+import { storageService } from './services/storage';
+import { gzipFile } from './services/compression';
 import { Device, Transfer, SharedFileItem, User } from './types';
 import { UploadCloud } from 'lucide-react';
 
@@ -58,7 +62,7 @@ export const App: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [isSignalingConnected, setIsSignalingConnected] = useState<boolean>(false);
-  const [isEncrypted, setIsEncrypted] = useState<boolean>(true);
+  const [isEncrypted, setIsEncrypted] = useState<boolean>(false);
 
   // Selected file and inspector panel
   const [selectedFile, setSelectedFile] = useState<SharedFileItem | null>(null);
@@ -108,6 +112,7 @@ export const App: React.FC = () => {
 
   // Drag-and-drop overlay
   const [isWindowDragging, setIsWindowDragging] = useState<boolean>(false);
+  const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
   // Files with star and trash support (Item 15)
   const [files, setFiles] = useState<SharedFileItem[]>([
@@ -196,6 +201,7 @@ export const App: React.FC = () => {
   ]);
 
   const rtcManagerRef = useRef<WebRTCManager | null>(null);
+  const transferStatusRef = useRef<Map<string, Transfer['status']>>(new Map());
 
   // Item 5: Dynamic Document Title
   useEffect(() => {
@@ -220,40 +226,61 @@ export const App: React.FC = () => {
       setSelectedFile(files[0]);
     }
 
-    const rtc = new WebRTCManager(localDevice.id, (updatedTransfer) => {
-      setTransfers((prev) => {
-        const index = prev.findIndex((t) => t.id === updatedTransfer.id);
-        if (index >= 0) {
-          const updated = [...prev];
-          updated[index] = updatedTransfer;
-          return updated;
-        } else {
+    const rtc = new WebRTCManager(localDevice.id, {
+      onTransferUpdate: (updatedTransfer) => {
+        setTransfers((prev) => {
+          const index = prev.findIndex((t) => t.id === updatedTransfer.id);
+          if (index >= 0) {
+            const updated = [...prev];
+            updated[index] = updatedTransfer;
+            return updated;
+          }
           return [updatedTransfer, ...prev];
-        }
-      });
+        });
 
-      if (updatedTransfer.status === 'completed') {
-        setTotalTransferredBytes((bytes) => bytes + updatedTransfer.fileSize);
-        addToast(
-          'success',
-          'Transfer Complete',
-          `"${updatedTransfer.fileName}" finished transfer successfully.`
-        );
-        if (updatedTransfer.direction === 'download') {
-          confetti({
-            particleCount: 90,
-            spread: 70,
-            origin: { y: 0.7 }
-          });
+        // Toast only on status transitions, not on every progress tick.
+        const previous = transferStatusRef.current.get(updatedTransfer.id);
+        if (previous === updatedTransfer.status) return;
+        transferStatusRef.current.set(updatedTransfer.id, updatedTransfer.status);
+
+        if (updatedTransfer.status === 'completed') {
+          setTotalTransferredBytes((bytes) => bytes + updatedTransfer.fileSize);
+          addToast(
+            'success',
+            updatedTransfer.direction === 'download' ? 'File received' : 'File delivered',
+            `"${updatedTransfer.fileName}" arrived intact (SHA-256 verified).`
+          );
+          if (updatedTransfer.direction === 'download') {
+            confetti({ particleCount: 90, spread: 70, origin: { y: 0.7 } });
+          }
+        } else if (updatedTransfer.status === 'failed') {
+          addToast('error', 'Transfer failed', `"${updatedTransfer.fileName}": ${updatedTransfer.error || 'Unknown error'}`);
+        } else if (updatedTransfer.status === 'paused' && updatedTransfer.error) {
+          addToast('info', 'Transfer paused', `"${updatedTransfer.fileName}": ${updatedTransfer.error}`);
+        } else if (updatedTransfer.status === 'cancelled' && previous && previous !== 'incoming') {
+          addToast('info', 'Transfer cancelled', `"${updatedTransfer.fileName}": ${updatedTransfer.error || 'Cancelled'}`);
         }
-      } else if (updatedTransfer.status === 'failed') {
-        addToast(
-          'error',
-          'Transfer Interrupted',
-          `Failed transferring "${updatedTransfer.fileName}": ${updatedTransfer.error || 'Connection lost'}`
-        );
+      },
+      onFileReceived: (transfer, file) => {
+        const ext = file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'FILE';
+        const item: SharedFileItem = {
+          id: `f-${transfer.id}`,
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          extension: ext,
+          uploadedAt: 'Just now',
+          badgeColor: 'bg-indigo-600',
+          folderCategory: 'files',
+          fileObj: file,
+          receivedFrom: transfer.peerName || transfer.peerId,
+          checksum: transfer.checksum
+        };
+        setFiles((prev) => [item, ...prev]);
       }
     });
+    rtc.setLocalName(localDevice.name);
+    void storageService.clearStaleChunks(24 * 60 * 60 * 1000).catch(() => {});
 
     rtcManagerRef.current = rtc;
 
@@ -263,10 +290,8 @@ export const App: React.FC = () => {
       if (newUser) {
         localDevice.user = newUser;
         localDevice.name = `${newUser.name} (${localDevice.os})`;
-        signalingService.send({
-          type: 'register',
-          device: localDevice
-        });
+        rtc.setLocalName(localDevice.name);
+        if (signalingService.isConnected()) signalingService.updateDevice(localDevice);
         addToast('success', 'Logged In', `Active as ${newUser.name}`);
       }
     });
@@ -274,23 +299,30 @@ export const App: React.FC = () => {
     if (currentUser) {
       localDevice.user = currentUser;
       localDevice.name = `${currentUser.name} (${localDevice.os})`;
+      rtc.setLocalName(localDevice.name);
     }
 
     signalingService.connect(localDevice);
 
-    const unsubStatus = signalingService.on('connection-status', (status: any) => {
+    let wasConnected = false;
+    const unsubStatus = signalingService.on('connection-status', (status: ConnectionStatus) => {
       setIsSignalingConnected(status.connected);
-      if (status.connected) {
-        addToast('success', 'Signaling Connected', 'Local discovery & WebRTC coordination online.');
-      } else {
-        addToast('error', 'Signaling Reconnecting', 'Attempting offline mesh reconnection...');
+      if (status.replaced) {
+        addToast('info', 'Opened in another tab', 'This device is now active in another tab. Reload here to use this tab instead.');
+      } else if (status.connected && wasConnected === false) {
+        addToast('success', 'Connected', 'Nearby devices can now see this device.');
+      } else if (!status.connected && wasConnected) {
+        addToast('error', 'Connection lost', 'Reconnecting to the local server…');
       }
+      wasConnected = status.connected;
+      if (!status.connected) setDevices([]);
     });
 
-    const unsubPeers = signalingService.on('peer-list', (data: any) => {
-      const activePeers = (data.peers || []).filter((p: Device) => p.id !== localDevice.id);
-      setDevices(activePeers);
-    });
+    const applyPeers = (data: any) => {
+      setDevices((data.peers || []).filter((p: Device) => p.id !== localDevice.id));
+    };
+    const unsubPeers = signalingService.on('peer-list', applyPeers);
+    const unsubRegistered = signalingService.on('registered', applyPeers);
 
     signalingService.fetchPeers(localDevice.id).then((peers) => {
       if (peers && peers.length > 0) {
@@ -302,6 +334,9 @@ export const App: React.FC = () => {
       unsubAuth();
       unsubStatus();
       unsubPeers();
+      unsubRegistered();
+      rtc.destroy();
+      rtcManagerRef.current = null;
       signalingService.disconnect();
     };
   }, [localDevice]);
@@ -323,6 +358,7 @@ export const App: React.FC = () => {
     e.preventDefault();
     setIsWindowDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      setDroppedFiles(Array.from(e.dataTransfer.files));
       setIsUploadModalOpen(true);
     }
   };
@@ -379,55 +415,77 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSendToPeersFromShareModal = (file: SharedFileItem, peerIds: string[], encrypted: boolean) => {
-    let rawFile = file.fileObj;
-    if (!rawFile) {
-      const sampleBlob = new Blob([`Drive P2P content for ${file.name} - Verified SHA-256`], { type: file.type });
-      rawFile = new File([sampleBlob], file.name, { type: file.type });
+  /** Encryption needs a passphrase and a secure page (WebCrypto is unavailable over plain-HTTP LAN IPs). */
+  const ensureEncryptionReady = (encrypt: boolean): boolean => {
+    if (!encrypt) return true;
+    if (!isSecureCryptoAvailable()) {
+      addToast('error', 'Encryption unavailable', 'Open the app over HTTPS or on localhost to encrypt, or turn encryption off.');
+      return false;
     }
-    rtcManagerRef.current?.sendFile(rawFile, peerIds, encrypted);
-    addToast('success', 'Transfer Initiated', `Streaming "${file.name}" to ${peerIds.length} peer(s).`);
+    if (!cryptoService.hasPassphrase()) {
+      addToast('info', 'Set a passphrase first', 'Choose a passphrase and share it with the receiver.');
+      setIsEncryptionModalOpen(true);
+      return false;
+    }
+    return true;
   };
 
-  // Upload modal handler with relative proxy support
-  const handleStartTransfer = async (stagedFiles: File[], targetPeerIds: string[], useCompression: boolean) => {
-    if (!rtcManagerRef.current) return;
+  const sendFiles = async (filesToSend: File[], peerIds: string[], encrypt: boolean, compress: boolean) => {
+    const rtc = rtcManagerRef.current;
+    if (!rtc || peerIds.length === 0 || !ensureEncryptionReady(encrypt)) return false;
 
-    for (let file of stagedFiles) {
-      if (useCompression) {
+    for (const original of filesToSend) {
+      let payload = original;
+      let compression;
+      if (compress) {
         try {
-          const res = await fetch('/compression/compress', {
-            method: 'POST',
-            body: file,
-            headers: { 'X-Compression-Level': '6' }
-          });
-          if (res.ok) {
-            const compressedBlob = await res.blob();
-            file = new File([compressedBlob], `${file.name}.gz`, { type: 'application/gzip' });
-            addToast('info', 'Microservice Compressed', `Optimized "${file.name}" using gzip.`);
+          const result = await gzipFile(original);
+          if (result) {
+            payload = result.file;
+            compression = result.compression;
           }
         } catch (e) {
-          console.warn('[Python Compression] Service offline, sending uncompressed:', e);
+          console.warn('[Compression] Skipped:', e);
         }
       }
-
-      await rtcManagerRef.current.sendFile(file, targetPeerIds, isEncrypted);
-
-      const ext = file.name.split('.').pop()?.toUpperCase() || 'FILE';
-      const newItem: SharedFileItem = {
-        id: `f-${Date.now()}`,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-        extension: ext,
-        uploadedAt: 'Just now',
-        badgeColor: 'bg-blue-600',
-        folderCategory: 'files',
-        fileObj: file
-      };
-      setFiles((prev) => [newItem, ...prev]);
-      addToast('success', 'File Staged', `"${file.name}" is ready and streaming.`);
+      try {
+        await rtc.sendFile(payload, peerIds, { encrypt, compression });
+      } catch (err: any) {
+        addToast('error', 'Could not start transfer', `"${original.name}": ${err?.message || err}`);
+        return false;
+      }
     }
+    return true;
+  };
+
+  const handleSendToPeersFromShareModal = async (file: SharedFileItem, peerIds: string[], encrypted: boolean) => {
+    if (!file.fileObj) {
+      addToast('error', 'Nothing to send', `"${file.name}" is a sample entry with no file content.`);
+      return;
+    }
+    if (await sendFiles([file.fileObj], peerIds, encrypted, false)) {
+      addToast('success', 'Transfer started', `Sending "${file.name}" to ${peerIds.length} device(s).`);
+    }
+  };
+
+  const handleStartTransfer = async (stagedFiles: File[], targetPeerIds: string[], useCompression: boolean) => {
+    const started = await sendFiles(stagedFiles, targetPeerIds, isEncrypted, useCompression);
+    if (!started) return;
+
+    const now = Date.now();
+    const items: SharedFileItem[] = stagedFiles.map((file, i) => ({
+      id: `f-${now}-${i}`,
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      extension: file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'FILE',
+      uploadedAt: 'Just now',
+      badgeColor: 'bg-blue-600',
+      folderCategory: 'files',
+      fileObj: file
+    }));
+    setFiles((prev) => [...items, ...prev]);
+    addToast('success', 'Transfer started', `${stagedFiles.length} file(s) to ${targetPeerIds.length} device(s).`);
   };
 
   // Star & Trash handlers (Item 15)
@@ -485,8 +543,13 @@ export const App: React.FC = () => {
   };
 
   const handlePauseTransfer = (id: string) => rtcManagerRef.current?.pauseTransfer(id);
-  const handleResumeTransfer = (id: string) => rtcManagerRef.current?.resumeTransfer(id);
+  const handleResumeTransfer = (id: string) => void rtcManagerRef.current?.resumeTransfer(id);
   const handleCancelTransfer = (id: string) => rtcManagerRef.current?.cancelTransfer(id);
+  const handleAcceptTransfer = async (id: string, passphrase?: string) => {
+    await rtcManagerRef.current?.acceptTransfer(id, passphrase);
+  };
+  const handleDeclineTransfer = (id: string) => rtcManagerRef.current?.declineTransfer(id);
+  const incomingTransfers = transfers.filter((t) => t.status === 'incoming');
 
   const handleDownloadTransfer = (transfer: Transfer) => {
     if (transfer.blobUrl) {
@@ -669,7 +732,11 @@ export const App: React.FC = () => {
 
       <FileDropzoneModal
         isOpen={isUploadModalOpen}
-        onClose={() => setIsUploadModalOpen(false)}
+        initialFiles={droppedFiles}
+        onClose={() => {
+          setIsUploadModalOpen(false);
+          setDroppedFiles([]);
+        }}
         devices={devices}
         selectedDeviceIds={selectedDeviceIds}
         activeTransfers={transfers}
@@ -699,6 +766,13 @@ export const App: React.FC = () => {
           addToast('success', 'Welcome!', `Signed in as ${user.name}`);
         }}
         onClose={() => setIsAuthModalOpen(false)}
+      />
+
+      <IncomingTransferModal
+        transfer={incomingTransfers[incomingTransfers.length - 1] ?? null}
+        queuedCount={Math.max(0, incomingTransfers.length - 1)}
+        onAccept={handleAcceptTransfer}
+        onDecline={handleDeclineTransfer}
       />
 
       {/* Help & Support / Documentation / Privacy / Terms Modal */}

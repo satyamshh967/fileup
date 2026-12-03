@@ -100,8 +100,9 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
         {transfers.map((tx) => {
           const isDone = tx.status === 'completed';
           const isPaused = tx.status === 'paused';
-          const isFailed = tx.status === 'failed';
+          const isFailed = tx.status === 'failed' || tx.status === 'cancelled';
           const isUpload = tx.direction === 'upload';
+          const canPause = tx.status === 'pending' || tx.status === 'transferring';
 
           return (
             <div
@@ -152,8 +153,11 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
                   <div className="text-[11px] font-bold mt-1">
                     {isDone && <span className="text-emerald-600 flex items-center gap-1"><Check className="w-3 h-3 stroke-[3]" /> Completed</span>}
                     {isPaused && <span className="text-amber-600">Paused</span>}
-                    {isFailed && <span className="text-rose-600 truncate">{tx.error || 'Failed'}</span>}
-                    {!isDone && !isPaused && !isFailed && (
+                    {isFailed && <span className="text-rose-600 truncate">{tx.status === 'cancelled' ? 'Cancelled' : 'Failed'}</span>}
+                    {tx.status === 'incoming' && <span className="text-indigo-600">Waiting for you</span>}
+                    {tx.status === 'pending' && <span className="text-slate-500">{isUpload ? 'Waiting for receiver…' : 'Connecting…'}</span>}
+                    {tx.status === 'verifying' && <span className="text-slate-500">Verifying…</span>}
+                    {tx.status === 'transferring' && (
                       <span className="text-blue-600 flex items-center gap-1 justify-end font-semibold">
                         <Zap className="w-3 h-3" /> {formatSpeed(tx.speed)}
                       </span>
@@ -161,6 +165,10 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
                   </div>
                 </div>
               </div>
+
+              {tx.error && (isPaused || isFailed) && (
+                <p className={`text-xs mb-2 ${isFailed ? 'text-rose-600' : 'text-amber-700'}`}>{tx.error}</p>
+              )}
 
               {/* Progress Bar */}
               <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mb-3">
@@ -181,7 +189,7 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
               {/* Card Footer with Speed, ETA & Controls */}
               <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100/80">
                 <div className="flex items-center gap-3">
-                  {!isDone && !isFailed && (
+                  {tx.status === 'transferring' && (
                     <>
                       <span className="flex items-center gap-1 text-slate-400">
                         <Clock className="w-3.5 h-3.5" />
@@ -189,7 +197,7 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
                       </span>
                       <span>•</span>
                       <span className="text-slate-400">
-                        Chunk Size: <strong className="text-slate-700">64 KB</strong>
+                        Chunk Size: <strong className="text-slate-700">60 KB</strong>
                       </span>
                     </>
                   )}
@@ -211,14 +219,14 @@ export const TransferManager: React.FC<TransferManagerProps> = ({
                         >
                           <Play className="w-3.5 h-3.5 fill-current" /> Resume
                         </button>
-                      ) : (
+                      ) : canPause ? (
                         <button
                           onClick={() => onPause(tx.id)}
                           className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
                         >
                           <Pause className="w-3.5 h-3.5 fill-current" /> Pause
                         </button>
-                      )}
+                      ) : null}
                       <button
                         onClick={() => onCancel(tx.id)}
                         className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
