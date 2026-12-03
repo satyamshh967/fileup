@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Folder, 
   MoreVertical, 
@@ -26,6 +26,26 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { SharedFileItem } from '../types';
+import { formatRelativeTime, formatSize as formatBytes, isImageType } from '../utils/format';
+
+const RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Image preview from the stored file; falls back to the type icon. */
+const FileThumb: React.FC<{ file: SharedFileItem; fallback: React.ReactNode }> = ({ file, fallback }) => {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file.fileObj || !isImageType(file.type, file.extension) || file.size > 25 * 1024 * 1024) {
+      setUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file.fileObj);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file.fileObj, file.type, file.extension, file.size]);
+
+  if (!url) return <>{fallback}</>;
+  return <img src={url} alt="" loading="lazy" className="w-full h-full object-cover" />;
+};
 
 interface FileGridProps {
   files: SharedFileItem[];
@@ -62,17 +82,8 @@ export const FileGrid: React.FC<FileGridProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
 
-  const folders = [
-    { id: 'f1', name: 'Work Documents', count: 14 },
-    { id: 'f2', name: 'Design Assets', count: 8 },
-    { id: 'f3', name: 'Offline P2P Shares', count: 23 },
-    { id: 'f4', name: 'Project Specs', count: 5 }
-  ];
-
   const formatSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return formatBytes(bytes);
   };
 
   const getFileIcon = (ext: string) => {
@@ -113,7 +124,10 @@ export const FileGrid: React.FC<FileGridProps> = ({
       return f.isStarred === true;
     }
     if (currentTab === 'shared') {
-      return f.folderCategory === 'projects' || f.folderCategory === 'design';
+      return !!f.receivedFrom;
+    }
+    if (currentTab === 'recent') {
+      return Date.now() - f.addedAt < RECENT_WINDOW_MS;
     }
     return true;
   });
@@ -134,7 +148,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
       return ['ZIP', 'RAR', '7Z', 'TAR'].includes(f.extension.toUpperCase());
     }
     return true;
-  });
+  }).sort((a, b) => b.addedAt - a.addedAt);
 
   const getTitle = () => {
     switch (currentTab) {
@@ -267,7 +281,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
       {/* Suggested Row (Only on My Drive & Home) */}
       {(currentTab === 'my-drive' || currentTab === 'home') && !searchQuery && filteredFiles.length > 0 && (
         <div>
-          <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Suggested for Offline Sharing</h2>
+          <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Latest</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
             {filteredFiles.slice(0, 4).map((file) => (
               <div
@@ -315,7 +329,7 @@ export const FileGrid: React.FC<FileGridProps> = ({
                 </div>
 
                 <div className="flex-1 my-2 bg-slate-50 rounded-xl flex items-center justify-center border border-slate-100 overflow-hidden">
-                  <span className="font-mono text-[10px] text-slate-400">P2P Stream Ready</span>
+                  <FileThumb file={file} fallback={<span className="text-[10px] text-slate-400">{file.receivedFrom ? `From ${file.receivedFrom}` : 'Added by you'}</span>} />
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-100">
@@ -324,27 +338,6 @@ export const FileGrid: React.FC<FileGridProps> = ({
                   </span>
                   <span>{formatSize(file.size)}</span>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Folders Section (Only on My Drive) */}
-      {currentTab === 'my-drive' && !searchQuery && (
-        <div>
-          <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Folders</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {folders.map((f) => (
-              <div
-                key={f.id}
-                className="bg-white rounded-xl p-3 border border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/80 flex items-center justify-between transition-all cursor-pointer shadow-2xs group"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Folder className="w-5 h-5 text-slate-600 group-hover:text-blue-600 fill-slate-100 transition-colors shrink-0" />
-                  <span className="font-semibold text-xs text-slate-800 truncate">{f.name}</span>
-                </div>
-                <MoreVertical className="w-3.5 h-3.5 text-slate-400 hover:text-slate-700 shrink-0" />
               </div>
             ))}
           </div>
@@ -380,8 +373,12 @@ export const FileGrid: React.FC<FileGridProps> = ({
             ) : (
               <>
                 <HardDrive className="w-10 h-10 text-slate-400 mx-auto mb-2" />
-                <p className="font-bold text-sm text-slate-700">No files in this folder</p>
-                <p className="text-xs text-slate-400 mt-1">Drop files here or click "+ New" to add items to your offline drive.</p>
+                <p className="font-bold text-sm text-slate-700">{currentTab === 'shared' ? 'Nothing received yet' : 'No files yet'}</p>
+                <p className="text-xs text-slate-400 mt-1">
+                  {currentTab === 'shared'
+                    ? 'Files other devices send you appear here after you accept them.'
+                    : 'Drop files here or click "+ New" to send them to a nearby device. They are kept on this device.'}
+                </p>
               </>
             )}
           </div>
@@ -390,8 +387,8 @@ export const FileGrid: React.FC<FileGridProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs w-full">
             <div className="grid grid-cols-12 px-4 sm:px-5 py-3 border-b border-slate-100 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
               <span className="col-span-8 sm:col-span-5">Name</span>
-              <span className="hidden sm:block col-span-3">Owner</span>
-              <span className="hidden sm:block col-span-2">Modified</span>
+              <span className="hidden sm:block col-span-3">Source</span>
+              <span className="hidden sm:block col-span-2">Added</span>
               <span className="col-span-4 sm:col-span-2 text-right">Size & Actions</span>
             </div>
 
@@ -422,14 +419,14 @@ export const FileGrid: React.FC<FileGridProps> = ({
                     {/* Owner (Desktop only) */}
                     <div className="hidden sm:flex col-span-3 items-center gap-2 text-xs text-slate-500">
                       <div className="w-5 h-5 rounded-full bg-slate-200 text-slate-600 font-bold text-[9px] flex items-center justify-center shrink-0">
-                        L
+                        {(file.receivedFrom || 'You').charAt(0).toUpperCase()}
                       </div>
-                      <span className="truncate">Local Device</span>
+                      <span className="truncate">{file.receivedFrom ? `From ${file.receivedFrom}` : 'You'}</span>
                     </div>
 
                     {/* Modified (Desktop only) */}
                     <div className="hidden sm:block col-span-2 text-xs text-slate-400 truncate">
-                      {file.uploadedAt}
+                      <span title={new Date(file.addedAt).toLocaleString()}>{formatRelativeTime(file.addedAt)}</span>
                     </div>
 
                     {/* Size & Action Buttons */}
@@ -526,8 +523,8 @@ export const FileGrid: React.FC<FileGridProps> = ({
                       : 'border-slate-200/90 hover:border-slate-300 shadow-xs hover:shadow-sm'
                   }`}
                 >
-                  <div className="h-24 sm:h-28 bg-slate-50 flex items-center justify-center border-b border-slate-100 relative">
-                    <div className="scale-125">{getFileIcon(file.extension)}</div>
+                  <div className="h-24 sm:h-28 bg-slate-50 flex items-center justify-center border-b border-slate-100 relative overflow-hidden">
+                    <FileThumb file={file} fallback={<div className="scale-125">{getFileIcon(file.extension)}</div>} />
                     <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       {onToggleStar && (
                         <button

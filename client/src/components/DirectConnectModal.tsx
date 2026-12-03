@@ -5,13 +5,14 @@ import { signalingService } from '../services/signaling';
 interface DirectConnectModalProps {
   isOpen: boolean;
   onClose: () => void;
-  localIp: string;
+  /** Address other devices on the LAN can open to load this app. */
+  shareUrl: string;
 }
 
 export const DirectConnectModal: React.FC<DirectConnectModalProps> = ({
   isOpen,
   onClose,
-  localIp
+  shareUrl
 }) => {
   const [customHost, setCustomHost] = useState('');
   const [customPort, setCustomPort] = useState('3001');
@@ -19,7 +20,9 @@ export const DirectConnectModal: React.FC<DirectConnectModalProps> = ({
 
   if (!isOpen) return null;
 
-  const currentUrl = window.location.href;
+  const currentUrl = shareUrl;
+  const server = signalingService.getServerHost();
+  const usingCustomServer = server.host !== window.location.hostname;
 
   const copyUrl = () => {
     navigator.clipboard.writeText(currentUrl);
@@ -76,6 +79,24 @@ export const DirectConnectModal: React.FC<DirectConnectModalProps> = ({
           {/* Connect to Custom Signaling Server */}
           <div className="pt-2 border-t border-slate-100">
             <label className="text-xs font-bold text-slate-700 mb-1.5 block">Connect to Remote Signaling Server</label>
+            <p className="text-[11px] text-slate-400 mb-2">
+              Currently using <span className="font-mono">{server.host}:{server.port}</span>
+              {usingCustomServer && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      signalingService.setServerHost(null);
+                      onClose();
+                    }}
+                    className="text-blue-600 font-semibold hover:underline cursor-pointer"
+                  >
+                    Use this page's server
+                  </button>
+                </>
+              )}
+            </p>
             <div className="grid grid-cols-3 gap-2">
               <input
                 type="text"

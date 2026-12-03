@@ -23,6 +23,7 @@ import { authService } from './services/auth';
 import { cryptoService } from './services/crypto';
 import { storageService } from './services/storage';
 import { gzipFile } from './services/compression';
+import { extensionOf } from './utils/format';
 import { Device, Transfer, SharedFileItem, User } from './types';
 import { UploadCloud } from 'lucide-react';
 
@@ -55,6 +56,32 @@ const getDeviceInfo = (): Device => {
 
   return { id, name, type, browser, os, status: 'online' };
 };
+
+const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
+
+/** Pairing info carried in a QR/link: ?peer=<deviceId>&signal=<host:port>. */
+function parsePairingUrl(raw: string): { peerId?: string; signal?: { host: string; port: number } } | null {
+  try {
+    const url = new URL(raw, window.location.href);
+    const peerId = url.searchParams.get('peer') || undefined;
+    const signalParam = url.searchParams.get('signal');
+    let signal: { host: string; port: number } | undefined;
+    if (signalParam) {
+      const [host, port] = signalParam.split(':');
+      if (host) signal = { host, port: Number(port) || 3001 };
+    } else if (peerId && !LOCAL_HOSTNAMES.includes(url.hostname)) {
+      // Default: the signaling server runs on the host that served the app.
+      signal = { host: url.hostname, port: 3001 };
+    }
+    return peerId || signal ? { peerId, signal } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Captured once at startup, then removed from the address bar.
+const initialPairing = parsePairingUrl(window.location.href);
+if (initialPairing) window.history.replaceState(null, '', window.location.pathname);
 
 export const App: React.FC = () => {
   const [localDevice] = useState<Device>(getDeviceInfo());
@@ -114,94 +141,50 @@ export const App: React.FC = () => {
   const [isWindowDragging, setIsWindowDragging] = useState<boolean>(false);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
 
-  // Files with star and trash support (Item 15)
-  const [files, setFiles] = useState<SharedFileItem[]>([
-    {
-      id: 'f-1',
-      name: 'DAILY_UI_30_Pricing.xd',
-      size: 2650000,
-      type: 'application/octet-stream',
-      extension: 'XD',
-      uploadedAt: '22 hours ago',
-      badgeColor: 'bg-purple-600',
-      folderCategory: 'design',
-      isStarred: true
-    },
-    {
-      id: 'f-2',
-      name: 'WEBSITE_Final.psd',
-      size: 45200000,
-      type: 'image/vnd.adobe.photoshop',
-      extension: 'PSD',
-      uploadedAt: '15 hours ago',
-      badgeColor: 'bg-purple-700',
-      folderCategory: 'design'
-    },
-    {
-      id: 'f-3',
-      name: '01_project_description.pdf',
-      size: 154000,
-      type: 'application/pdf',
-      extension: 'PDF',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-red-500',
-      folderCategory: 'documents'
-    },
-    {
-      id: 'f-4',
-      name: '02_project_specs.pdf',
-      size: 320000,
-      type: 'application/pdf',
-      extension: 'PDF',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-red-500',
-      folderCategory: 'documents'
-    },
-    {
-      id: 'f-5',
-      name: 'Shopping_list.docx',
-      size: 1048576,
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      extension: 'DOC',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-blue-500',
-      folderCategory: 'files',
-      isStarred: true
-    },
-    {
-      id: 'f-6',
-      name: 'Design_brief.docx',
-      size: 890000,
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      extension: 'DOC',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-blue-500',
-      folderCategory: 'files'
-    },
-    {
-      id: 'f-7',
-      name: 'Prices_Q3.xlsx',
-      size: 1250000,
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      extension: 'XLS',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-emerald-500',
-      folderCategory: 'projects'
-    },
-    {
-      id: 'f-8',
-      name: 'Archive_Assets.zip',
-      size: 15400000,
-      type: 'application/zip',
-      extension: 'ZIP',
-      uploadedAt: '12.07.2026',
-      badgeColor: 'bg-amber-500',
-      folderCategory: 'other'
+  // Library ("My Drive"): files sent or received on this device, persisted in IndexedDB.
+  const [files, setFiles] = useState<SharedFileItem[]>([]);
+  const [storageUsage, setStorageUsage] = useState<{ usage: number; quota: number } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    storageService
+      .loadLibrary()
+      .then((items) => {
+        if (cancelled) return;
+        setFiles((prev) => {
+          const known = new Set(prev.map((f) => f.id));
+          return [...prev, ...items.filter((i) => !known.has(i.id))];
+        });
+      })
+      .catch((err) => console.warn('[Library] Could not load saved files:', err));
+    void storageService.requestPersistence();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    void storageService.estimateUsage().then(setStorageUsage);
+  }, [files.length]);
+
+  const persistNewFiles = (items: SharedFileItem[]) => {
+    for (const item of items) {
+      storageService.saveLibraryItem(item).catch(() => {
+        addToast('error', 'Not saved on this device', `"${item.name}" could not be stored (storage full?). It stays available until you close this tab.`);
+      });
     }
-  ]);
+  };
+
+  const patchFile = (fileId: string, patch: Partial<Omit<SharedFileItem, 'id' | 'fileObj'>>) => {
+    setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, ...patch } : f)));
+    setSelectedFile((sel) => (sel?.id === fileId ? { ...sel, ...patch } : sel));
+    void storageService.updateLibraryItem(fileId, patch).catch((err) => console.warn('[Library] Update failed:', err));
+  };
 
   const rtcManagerRef = useRef<WebRTCManager | null>(null);
-  const transferStatusRef = useRef<Map<string, Transfer['status']>>(new Map());
+  const [pendingPairPeer, setPendingPairPeer] = useState<string | null>(initialPairing?.peerId ?? null);
+  const [lanBaseUrl, setLanBaseUrl] = useState<string>(window.location.origin);
+const transferStatusRef = useRef<Map<string, Transfer['status']>>(new Map());
 
   // Item 5: Dynamic Document Title
   useEffect(() => {
@@ -222,10 +205,6 @@ export const App: React.FC = () => {
   }, [currentTab, transfers]);
 
   useEffect(() => {
-    if (files.length > 0 && !selectedFile) {
-      setSelectedFile(files[0]);
-    }
-
     const rtc = new WebRTCManager(localDevice.id, {
       onTransferUpdate: (updatedTransfer) => {
         setTransfers((prev) => {
@@ -262,21 +241,19 @@ export const App: React.FC = () => {
         }
       },
       onFileReceived: (transfer, file) => {
-        const ext = file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'FILE';
         const item: SharedFileItem = {
           id: `f-${transfer.id}`,
           name: file.name,
           size: file.size,
           type: file.type,
-          extension: ext,
-          uploadedAt: 'Just now',
-          badgeColor: 'bg-indigo-600',
-          folderCategory: 'files',
+          extension: extensionOf(file.name),
+          addedAt: Date.now(),
           fileObj: file,
-          receivedFrom: transfer.peerName || transfer.peerId,
+          receivedFrom: transfer.peerName || 'Nearby device',
           checksum: transfer.checksum
         };
         setFiles((prev) => [item, ...prev]);
+        persistNewFiles([item]);
       }
     });
     rtc.setLocalName(localDevice.name);
@@ -292,7 +269,6 @@ export const App: React.FC = () => {
         localDevice.name = `${newUser.name} (${localDevice.os})`;
         rtc.setLocalName(localDevice.name);
         if (signalingService.isConnected()) signalingService.updateDevice(localDevice);
-        addToast('success', 'Logged In', `Active as ${newUser.name}`);
       }
     });
 
@@ -302,6 +278,12 @@ export const App: React.FC = () => {
       rtc.setLocalName(localDevice.name);
     }
 
+    if (initialPairing?.signal) {
+      const current = signalingService.getServerHost();
+      if (current.host !== initialPairing.signal.host || current.port !== initialPairing.signal.port) {
+        signalingService.setServerHost(initialPairing.signal.host, initialPairing.signal.port);
+      }
+    }
     signalingService.connect(localDevice);
 
     let wasConnected = false;
@@ -402,18 +384,61 @@ export const App: React.FC = () => {
     setIsQRModalOpen(true);
   };
 
-  const handleQRScanned = async (result: { peerId?: string; fileId?: string; fileName?: string; fileSize?: number; rawUrl: string }) => {
-    if (result.peerId) {
-      setCurrentTab('transfers');
-      if (result.fileName) {
-        addToast('success', 'QR Code Paired', `Connecting to ${result.peerId} to receive "${result.fileName}"...`);
-      } else {
-        addToast('success', 'Device Paired', `Connected to device ${result.peerId} via QR scan.`);
-      }
-    } else {
-      addToast('error', 'Invalid QR Code', 'The scanned QR code is not recognized as a Drive P2P token.');
+  const handleQRScanned = async (result: { rawUrl: string }) => {
+    const pairing = parsePairingUrl(result.rawUrl);
+    if (!pairing?.peerId) {
+      addToast('error', 'Not a pairing code', 'That QR code was not made by this app.');
+      return;
     }
+    if (pairing.peerId === localDevice.id) {
+      addToast('info', 'That is this device', 'Scan the code shown on the other device.');
+      return;
+    }
+    if (pairing.signal) {
+      const current = signalingService.getServerHost();
+      if (current.host !== pairing.signal.host || current.port !== pairing.signal.port) {
+        signalingService.setServerHost(pairing.signal.host, pairing.signal.port);
+      }
+    }
+    setPendingPairPeer(pairing.peerId);
   };
+
+  // Finish pairing once the scanned device shows up in the peer list.
+  useEffect(() => {
+    if (!pendingPairPeer) return;
+    const peer = devices.find((d) => d.id === pendingPairPeer);
+    if (peer) {
+      setPendingPairPeer(null);
+      setSelectedDeviceIds([peer.id]);
+      setCurrentTab('computers');
+      addToast('success', 'Paired', `Connected to ${peer.name}. Send it files, or wait for it to send to you.`);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPendingPairPeer(null);
+      addToast('error', 'Device not found', 'The other device is not online. Make sure both are on the same Wi-Fi with the app open.');
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [pendingPairPeer, devices]);
+
+  // The address other devices should open: the LAN IP instead of "localhost".
+  useEffect(() => {
+    if (!isSignalingConnected || !LOCAL_HOSTNAMES.includes(window.location.hostname)) return;
+    void signalingService.fetchServerInfo().then((info) => {
+      const ip = info?.lanIps?.[0];
+      if (ip) setLanBaseUrl(`${window.location.protocol}//${ip}${window.location.port ? `:${window.location.port}` : ''}`);
+    });
+  }, [isSignalingConnected]);
+
+  const pairingUrl = (() => {
+    const params = new URLSearchParams({ peer: localDevice.id });
+    const server = signalingService.getServerHost();
+    const pageHost = new URL(lanBaseUrl).hostname;
+    if (server.host !== window.location.hostname && server.host !== pageHost) {
+      params.set('signal', `${server.host}:${server.port}`);
+    }
+    return `${lanBaseUrl}/?${params.toString()}`;
+  })();
 
   /** Encryption needs a passphrase and a secure page (WebCrypto is unavailable over plain-HTTP LAN IPs). */
   const ensureEncryptionReady = (encrypt: boolean): boolean => {
@@ -460,7 +485,7 @@ export const App: React.FC = () => {
 
   const handleSendToPeersFromShareModal = async (file: SharedFileItem, peerIds: string[], encrypted: boolean) => {
     if (!file.fileObj) {
-      addToast('error', 'Nothing to send', `"${file.name}" is a sample entry with no file content.`);
+      addToast('error', 'Nothing to send', `"${file.name}" has no stored content on this device.`);
       return;
     }
     if (await sendFiles([file.fileObj], peerIds, encrypted, false)) {
@@ -478,69 +503,56 @@ export const App: React.FC = () => {
       name: file.name,
       size: file.size,
       type: file.type,
-      extension: file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'FILE',
-      uploadedAt: 'Just now',
-      badgeColor: 'bg-blue-600',
-      folderCategory: 'files',
+      extension: extensionOf(file.name),
+      addedAt: now,
       fileObj: file
     }));
     setFiles((prev) => [...items, ...prev]);
+    persistNewFiles(items);
     addToast('success', 'Transfer started', `${stagedFiles.length} file(s) to ${targetPeerIds.length} device(s).`);
   };
 
-  // Star & Trash handlers (Item 15)
   const handleToggleStar = (fileId: string) => {
-    setFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, isStarred: !f.isStarred } : f))
-    );
     const target = files.find((f) => f.id === fileId);
-    if (target) {
-      addToast(
-        'info',
-        target.isStarred ? 'Removed from Starred' : 'Added to Starred',
-        `"${target.name}"`
-      );
-    }
+    if (!target) return;
+    patchFile(fileId, { isStarred: !target.isStarred });
+    addToast('info', target.isStarred ? 'Removed from Starred' : 'Added to Starred', `"${target.name}"`);
   };
 
   const handleDeleteFile = (fileId: string) => {
-    setFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, isDeleted: true } : f))
-    );
+    patchFile(fileId, { isDeleted: true });
     if (selectedFile?.id === fileId) {
       setSelectedFile(null);
+      setIsInfoPanelOpen(false);
     }
-    addToast('info', 'Moved to Trash', 'File can be recovered from Trash anytime.');
+    addToast('info', 'Moved to Trash', 'You can restore it from Trash.');
   };
 
   const handleRestoreFile = (fileId: string) => {
-    setFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, isDeleted: false } : f))
-    );
-    addToast('success', 'Restored File', 'File is back in My Drive.');
+    patchFile(fileId, { isDeleted: false });
+    addToast('success', 'Restored', 'The file is back in My Drive.');
   };
 
   const handlePermanentDelete = (fileId: string) => {
     setFiles((prev) => prev.filter((f) => f.id !== fileId));
-    addToast('info', 'Deleted Permanently', 'Item purged from offline storage.');
+    if (selectedFile?.id === fileId) setSelectedFile(null);
+    void storageService.deleteLibraryItem(fileId).catch((err) => console.warn('[Library] Delete failed:', err));
+    addToast('info', 'Deleted permanently', 'The file was removed from this device.');
   };
 
   const handleDownloadFile = (file: SharedFileItem) => {
-    let url = '';
-    if (file.fileObj) {
-      url = URL.createObjectURL(file.fileObj);
-    } else {
-      const blob = new Blob([`Drive P2P payload for ${file.name}`], { type: file.type });
-      url = URL.createObjectURL(blob);
-    }
+    if (!file.fileObj) return;
+    const url = URL.createObjectURL(file.fileObj);
     const a = document.createElement('a');
     a.href = url;
     a.download = file.name;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    addToast('success', 'Export Started', `Downloading "${file.name}" to your device.`);
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
+
+  const handleChecksumComputed = (fileId: string, checksum: string) => patchFile(fileId, { checksum });
 
   const handlePauseTransfer = (id: string) => rtcManagerRef.current?.pauseTransfer(id);
   const handleResumeTransfer = (id: string) => void rtcManagerRef.current?.resumeTransfer(id);
@@ -597,6 +609,7 @@ export const App: React.FC = () => {
         activeTransfersCount={transfers.filter((t) => t.status === 'transferring').length}
         isEncrypted={isEncrypted}
         totalTransferredBytes={totalTransferredBytes}
+        storageUsage={storageUsage}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
       />
@@ -691,6 +704,7 @@ export const App: React.FC = () => {
               onDownload={handleDownloadFile}
               onToggleStar={handleToggleStar}
               isStarred={selectedFile.isStarred}
+              onChecksumComputed={handleChecksumComputed}
             />
           )}
         </div>
@@ -722,6 +736,7 @@ export const App: React.FC = () => {
         localDevice={localDevice}
         file={qrFileTarget}
         isEncrypted={isEncrypted}
+        pairingUrl={pairingUrl}
       />
 
       <QRScannerModal
@@ -754,7 +769,7 @@ export const App: React.FC = () => {
       <DirectConnectModal
         isOpen={isDirectConnectOpen}
         onClose={() => setIsDirectConnectOpen(false)}
-        localIp="127.0.0.1"
+        shareUrl={lanBaseUrl}
       />
 
       <AuthModal

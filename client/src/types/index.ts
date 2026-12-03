@@ -90,9 +90,8 @@ export interface SharedFileItem {
   size: number;
   type: string;
   extension: string;
-  uploadedAt: string;
-  badgeColor: string;
-  folderCategory: 'files' | 'images' | 'documents' | 'projects' | 'design' | 'other';
+  /** Epoch ms when the file was added to this device's library. */
+  addedAt: number;
   fileObj?: File;
   isStarred?: boolean;
   isDeleted?: boolean;
