@@ -1,23 +1,17 @@
 const express = require('express');
 const router = express.Router();
 const store = require('../store');
+const { sanitizeDevice } = require('../store');
 const discovery = require('../discovery');
 
 // Register device via REST
 router.post('/register', (req, res) => {
-  const { id, name, type, browser, os, user } = req.body;
-  if (!id) {
+  const ip = (req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const clean = sanitizeDevice(req.body, ip);
+  if (!clean) {
     return res.status(400).json({ error: 'Device id is required' });
   }
-  const device = store.registerDevice({
-    id,
-    name: name || `Device-${id.substring(0, 5)}`,
-    type: type || 'desktop',
-    browser: browser || 'Unknown',
-    os: os || 'Unknown',
-    user: user || null,
-    ip: req.ip || req.connection.remoteAddress
-  });
+  const { device } = store.registerDevice(clean);
   return res.json({ success: true, device });
 });
 
