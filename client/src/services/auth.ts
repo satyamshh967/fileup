@@ -172,26 +172,8 @@ class AuthService {
         return publicUser;
       }
 
-      // 3. Built-in offline demo account
-      if (cleanQuery === 'satyam' && password === 'drive123') {
-        const demoUser: User = {
-          id: 'usr_offline_demo',
-          username: 'satyam',
-          name: 'Satyam Sharma',
-          email: 'satyam@offline.p2p',
-          avatarColor: '#2563eb'
-        };
-        this.currentUser = demoUser;
-        this.isGuestMode = false;
-        localStorage.setItem(TOKEN_KEY, `token_offline_${Date.now()}`);
-        localStorage.setItem(USER_KEY, JSON.stringify(demoUser));
-        localStorage.removeItem(GUEST_KEY);
-        this.notifyListeners();
-        return demoUser;
-      }
-
       if (err.message && (err.message.includes('Failed to fetch') || err.message.includes('Network error') || err.name === 'AbortError')) {
-        throw new Error('Signaling server is offline. Use demo account (satyam / drive123) or Offline Guest mode.');
+        throw new Error('Signaling server is offline. Sign in with an account used on this device before, or continue in Offline Guest mode.');
       }
 
       throw err;

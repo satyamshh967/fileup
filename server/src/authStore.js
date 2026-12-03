@@ -33,10 +33,8 @@ class AuthStore {
       }
     }
 
-    // Create a default demo user if empty
-    if (this.users.size === 0) {
-      this.register('satyam', 'Satyam Sharma', 'satyam@offline.p2p', 'drive123', '#2563eb');
-    }
+    // No accounts are seeded: users.json is local-only (gitignored) and
+    // accounts are created through /api/auth/register.
   }
 
   save() {
@@ -116,6 +114,35 @@ class AuthStore {
 
     const { salt: _, hash: __, ...publicUser } = foundUser;
     return { user: publicUser, token };
+  }
+
+  findUser(usernameOrEmail) {
+    const query = usernameOrEmail.trim().toLowerCase();
+    for (const u of this.users.values()) {
+      if (u.username === query || u.email === query) return u;
+    }
+    return null;
+  }
+
+  setPassword(usernameOrEmail, newPassword) {
+    const user = this.findUser(usernameOrEmail);
+    if (!user) throw new Error(`No account found for "${usernameOrEmail}"`);
+    user.salt = crypto.randomBytes(16).toString('hex');
+    user.hash = this.hashPassword(newPassword, user.salt);
+    // Invalidate any live sessions for this user
+    for (const [token, userId] of this.sessions.entries()) {
+      if (userId === user.id) this.sessions.delete(token);
+    }
+    this.save();
+    return user.username;
+  }
+
+  deleteUser(usernameOrEmail) {
+    const user = this.findUser(usernameOrEmail);
+    if (!user) throw new Error(`No account found for "${usernameOrEmail}"`);
+    this.users.delete(user.id);
+    this.save();
+    return user.username;
   }
 
   getUserByToken(token) {

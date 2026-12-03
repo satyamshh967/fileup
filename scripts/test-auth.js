@@ -70,16 +70,31 @@ async function runAuthTests() {
 
   const BASE_URL = 'http://127.0.0.1:3001/api/auth';
 
-  // 1. Test Login with Demo User
-  console.log('[Test 1] Logging in with default demo user...');
+  // 1. Register a throwaway user (no shared/hardcoded credentials)
+  console.log('[Test 1] Testing registration of new user...');
+  const newUsername = `user_${Date.now().toString().substring(8)}`;
+  const testPassword = `pw_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+  const regRes = await postJson(`${BASE_URL}/register`, {
+    username: newUsername,
+    name: 'Test Student',
+    email: `${newUsername}@school.edu`,
+    password: testPassword,
+    avatarColor: '#10b981'
+  });
+  console.log('  -> Status:', regRes.status);
+  if (regRes.status !== 201 || !regRes.body.token) {
+    throw new Error('Registration failed');
+  }
+
+  // 1b. Login with that user
+  console.log('\n[Test 1b] Logging in with the new user...');
   const loginRes = await postJson(`${BASE_URL}/login`, {
-    usernameOrEmail: 'satyam',
-    password: 'drive123'
+    usernameOrEmail: newUsername,
+    password: testPassword
   });
   console.log('  -> Status:', loginRes.status);
-  console.log('  -> User:', loginRes.body.user);
   if (loginRes.status !== 200 || !loginRes.body.token) {
-    throw new Error('Default user login failed');
+    throw new Error('Login failed');
   }
   const token = loginRes.body.token;
 
@@ -90,35 +105,19 @@ async function runAuthTests() {
   });
   console.log('  -> Status:', meRes.status);
   console.log('  -> Me response:', meRes.body.user);
-  if (meRes.status !== 200 || meRes.body.user.username !== 'satyam') {
+  if (meRes.status !== 200 || meRes.body.user.username !== newUsername) {
     throw new Error('Token verification failed');
   }
 
   // 3. Test Invalid Password
   console.log('\n[Test 3] Testing login with invalid password...');
   const wrongLogin = await postJson(`${BASE_URL}/login`, {
-    usernameOrEmail: 'satyam',
+    usernameOrEmail: newUsername,
     password: 'wrongpassword'
   });
   console.log('  -> Status:', wrongLogin.status, '(expected 401)');
   if (wrongLogin.status !== 401) {
     throw new Error('Failed to reject wrong password');
-  }
-
-  // 4. Test Registration with New User
-  console.log('\n[Test 4] Testing registration of new user...');
-  const newUsername = `user_${Date.now().toString().substring(8)}`;
-  const regRes = await postJson(`${BASE_URL}/register`, {
-    username: newUsername,
-    name: 'Test Student',
-    email: `${newUsername}@school.edu`,
-    password: 'securePassword123',
-    avatarColor: '#10b981'
-  });
-  console.log('  -> Status:', regRes.status);
-  console.log('  -> Registered User:', regRes.body.user);
-  if (regRes.status !== 201 || !regRes.body.token) {
-    throw new Error('Registration failed');
   }
 
   console.log('\n========================================================');

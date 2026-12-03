@@ -29,10 +29,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   canDismiss = false
 }) => {
   const [isRegister, setIsRegister] = useState<boolean>(false);
-  const [username, setUsername] = useState<string>('satyam');
+  const [username, setUsername] = useState<string>('');
   const [name, setName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
-  const [password, setPassword] = useState<string>('drive123');
+  const [password, setPassword] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [avatarColor, setAvatarColor] = useState<string>('#2563eb');
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -221,12 +221,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
               </>
-            )}
-
-            {!isRegister && (
-              <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                <span>Demo account: <strong>satyam</strong> / <strong>drive123</strong></span>
-              </div>
             )}
 
             <button
