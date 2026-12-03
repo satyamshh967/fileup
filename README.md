@@ -1,8 +1,17 @@
 # FILEUP - Offline-First Peer-to-Peer File Sharing System
 
-A high-performance, web-based system enabling secure device-to-device file transfer without cloud storage, third-party relays, or internet bandwidth.
+A web-based system enabling secure device-to-device file transfer without cloud storage, third-party relays, or internet bandwidth.
 
 Designed for students, offices, and offline local networks (Wi-Fi, LAN, or mobile hotspots).
+
+---
+
+## TL;DR
+
+- **What it is:** A web app for sending files directly between devices on the same network, with no cloud storage or internet needed.
+- **What I built:** UDP multicast device discovery, direct WebRTC transfers with 64 KB chunking and backpressure control, and AES-GCM end-to-end encryption.
+- **Stack:** Node.js, WebRTC, TypeScript, React
+- **Where to look first:** the Quickstart below, then the feature tables.
 
 ---
 
