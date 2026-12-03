@@ -9,6 +9,8 @@ const { sanitizeDevice } = require('./store');
 const discovery = require('./discovery');
 
 const app = express();
+// Trust X-Forwarded-For only from the local dev proxy, so req.ip is the real client.
+app.set('trust proxy', 'loopback');
 const PORT = Number(process.env.PORT) || 3001;
 const CLIENT_PORT = Number(process.env.CLIENT_PORT) || 5173;
 const PING_INTERVAL_MS = 30000;
