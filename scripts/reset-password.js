@@ -57,7 +57,8 @@ async function main() {
   const pw2 = await promptHidden('Repeat new password: ');
   if (pw1 !== pw2) throw new Error('Passwords do not match.');
 
-  console.log(`Password updated for "${authStore.setPassword(target, pw1)}". Existing sessions were signed out.`);
+  const username = await authStore.setPassword(target, pw1);
+  console.log(`Password updated for "${username}". Existing sessions were signed out.`);
 }
 
 main().catch((err) => {

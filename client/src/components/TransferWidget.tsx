@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   ChevronUp, 
   ChevronDown, 
@@ -31,11 +31,18 @@ export const TransferWidget: React.FC<TransferWidgetProps> = ({
 }) => {
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
   const [isDismissed, setIsDismissed] = useState<boolean>(false);
+  const knownCount = useRef(transfers.length);
+
+  // Re-open when a new transfer starts after the widget was dismissed.
+  useEffect(() => {
+    if (transfers.length > knownCount.current) setIsDismissed(false);
+    knownCount.current = transfers.length;
+  }, [transfers.length]);
 
   // If no transfers or dismissed
   if (transfers.length === 0 || isDismissed) return null;
 
-  const activeCount = transfers.filter(t => t.status === 'transferring' || t.status === 'pending').length;
+  const activeCount = transfers.filter(t => ['transferring', 'pending', 'verifying', 'incoming'].includes(t.status)).length;
   const completedCount = transfers.filter(t => t.status === 'completed').length;
 
   const formatSpeed = (bytesPerSec: number) => {
@@ -77,6 +84,7 @@ export const TransferWidget: React.FC<TransferWidgetProps> = ({
           </button>
           <button
             onClick={() => setIsDismissed(true)}
+            aria-label="Close transfers panel"
             className="p-1 rounded-md hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -90,8 +98,9 @@ export const TransferWidget: React.FC<TransferWidgetProps> = ({
           {transfers.slice(0, 8).map((tx) => {
             const isDone = tx.status === 'completed';
             const isPaused = tx.status === 'paused';
-            const isFailed = tx.status === 'failed';
+            const isFailed = tx.status === 'failed' || tx.status === 'cancelled';
             const isUpload = tx.direction === 'upload';
+            const canPause = tx.status === 'pending' || tx.status === 'transferring';
 
             return (
               <div key={tx.id} className="p-3 hover:bg-slate-50 rounded-xl transition-colors space-y-1.5">
@@ -115,22 +124,25 @@ export const TransferWidget: React.FC<TransferWidgetProps> = ({
                     ) : isPaused ? (
                       <button
                         onClick={() => onResume(tx.id)}
+                        aria-label="Resume"
                         className="p-1 rounded text-slate-500 hover:text-blue-600 cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                       </button>
-                    ) : (
+                    ) : canPause ? (
                       <button
                         onClick={() => onPause(tx.id)}
+                        aria-label="Pause"
                         className="p-1 rounded text-slate-500 hover:text-amber-600 cursor-pointer"
                       >
                         <Pause className="w-3.5 h-3.5 fill-current" />
                       </button>
-                    )}
+                    ) : null}
 
-                    {!isDone && (
+                    {!isDone && !isFailed && (
                       <button
                         onClick={() => onCancel(tx.id)}
+                        aria-label="Cancel transfer"
                         className="p-1 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -167,10 +179,15 @@ export const TransferWidget: React.FC<TransferWidgetProps> = ({
 
                 <div className="flex items-center justify-between text-[10px] text-slate-400">
                   <span>{tx.progressPercent}% • {tx.transferredChunks}/{tx.totalChunks} chunks</span>
-                  {!isDone && !isPaused && !isFailed && (
+                  {tx.status === 'transferring' && (
                     <span className="text-blue-600 font-semibold">{formatSpeed(tx.speed)}</span>
                   )}
-                  {isDone && <span className="text-emerald-600 font-bold">P2P Verified</span>}
+                  {tx.status === 'incoming' && <span className="text-indigo-600 font-semibold">Waiting for you</span>}
+                  {tx.status === 'pending' && <span>{isUpload ? 'Waiting for receiver…' : 'Connecting…'}</span>}
+                  {tx.status === 'verifying' && <span>Verifying…</span>}
+                  {isPaused && <span className="text-amber-600 truncate max-w-[60%]" title={tx.error}>{tx.error ? 'Interrupted' : 'Paused'}</span>}
+                  {isFailed && <span className="text-rose-600 truncate max-w-[60%]" title={tx.error}>{tx.status === 'cancelled' ? 'Cancelled' : 'Failed'}</span>}
+                  {isDone && <span className="text-emerald-600 font-bold">SHA-256 verified</span>}
                 </div>
               </div>
             );

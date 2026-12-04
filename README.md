@@ -1,201 +1,149 @@
-# FILEUP - Offline-First Peer-to-Peer File Sharing System
+# FILEUP: Offline-First Peer-to-Peer File Sharing
 
-A high-performance, web-based system enabling secure device-to-device file transfer without cloud storage, third-party relays, or internet bandwidth.
+Send files directly between devices on the same Wi-Fi, LAN or phone hotspot. No cloud storage, no relay servers and no internet connection needed. Open the app in a browser on each device, pick a device and send.
 
-Designed for students, offices, and offline local networks (Wi-Fi, LAN, or mobile hotspots).
-
----
-
-## Key Highlights & Core Features
-
-### 1. Zero-Cloud Device Discovery
-- **Local Network Radar**: Discovers active laptops, tablets, and phones on the same Wi-Fi subnet without manual IP entry.
-- **Node.js UDP Beacon**: Native `dgram` UDP multicast and broadcast beacon on port 41234 that continuously announces signaling availability on the subnet.
-- **Zero Java Dependency**: Implemented cleanly and natively in Node.js per user directive.
-
-### 2. Direct WebRTC Data Channels
-- **True P2P**: Data bytes travel directly between device network interfaces over encrypted WebRTC DataChannels (`RTCDataChannel`).
-- **64KB Chunking & Backpressure Management**: Uses `bufferedAmount` monitoring and `bufferedamountlow` event loops to prevent buffer overflow and memory bloat on gigabit LAN speeds.
-
-### 3. Advanced End-to-End Encryption (E2EE)
-- **Web Crypto API**: Native browser-level AES-GCM 256-bit encryption.
-- **96-bit Initialization Vector (IV)**: Generated ephemerally per chunk to guarantee cryptographic uniqueness.
-- **Zero-Knowledge**: Signaling server routes connection metadata without ever seeing the payload or encryption keys.
-
-### 4. Resilient Resumable Transfers
-- **IndexedDB Checkpointing**: Received chunks are committed immediately to the browser's persistent IndexedDB storage.
-- **Offset Resumption Protocol**: If a transfer is paused or the connection drops, peers automatically exchange manifests (`TRANSFER_RESUME_REQUEST`) and resume streaming from the first missing chunk without re-transmitting earlier chunks.
-- **SHA-256 Integrity Verification**: Cryptographic checksum calculation validates file integrity upon final reassembly.
-
-### 5. Multi-Device Broadcast
-- **Parallel Fan-Out**: Select multiple discovered peers or click "Select All" to stream a file to an entire classroom or office team concurrently.
-
-### 6. Python Compression & Optimization
-- **Microservice on Port 5000**: Pre-compresses text/document batches using gzip/zlib before WebRTC chunking to save LAN bandwidth.
-- **SHA-256 Verification Engine**: Standalone cryptographic verification tool.
+File data goes straight from one browser to the other over a WebRTC data channel. A small Node.js server on the network only introduces the devices to each other. It never sees file contents.
 
 ---
 
-## UI Architecture & Reference Design
+## Features
 
-The UI is built with React 18, Vite, Lucide Icons, and Tailwind CSS, modeled directly after the user's reference designs:
-- **Header & Navigation**: Brand logo `FILEUP`, search bar, live LAN network status badge, E2EE toggle badge, and active device profile.
-- **Active Upload Progress Banner**: Top progress bar matching the reference (`DAILY_UI_31_File_upload.xd 72%`).
-- **Sidebar**: Folders categorization (`Files`, `Images`, `Documents`, `Projects`, `Design`, `Other`), IndexedDB cache meter (`Storage 30%`), and navigation tabs (`Device Radar`, `Active Transfers`).
-- **File Manager Grid**: Clean folder cards (`Sketch Templates`, `Downloads`, `Resource Pack`), and file cards with bold colored badges (`DOC` blue, `PDF` red, `XLS` green, `ZIP` amber, `XD` purple).
-- **Upload File Modal**: Centered modal with cloud upload icon, dashed drag-and-drop zone, staged file list with sizes and remove buttons, recipient peer checkboxes, and Python compression toggle.
+**Finding devices**
+- Every browser that opens the app connects to the signaling server and appears in **Nearby Devices** on all the others.
+- **Pairing by QR code or link.** It carries the device id and the host's LAN address (not `localhost`), so a phone can scan and connect in one step.
+- The server also broadcasts a UDP beacon (port 41234) and lists other servers it hears at `/signal/discovery`.
 
----
+**Transfers**
+- Direct WebRTC data channel in 60 KB chunks, with backpressure so large files don't flood memory.
+- **The receiver accepts or declines** each incoming file.
+- **Pause, resume and cancel** on both sides. Received chunks are written to IndexedDB as they arrive. A transfer interrupted by a dropped connection or a page reload resumes from the missing chunks instead of starting over.
+- **Verified delivery.** The sender computes a SHA-256 checksum, the receiver checks the reassembled file against it, and the sender is told the result.
+- Two devices can send to each other at the same moment, and several devices can be selected at once.
 
-## Architecture Diagram
+**Optional**
+- **End-to-end encryption:** AES-256-GCM. The key is derived from a passphrase both people know (PBKDF2, 250,000 iterations, new salt per transfer). The receiver is asked for the passphrase, and a wrong one is refused before any data is sent.
+- **Compression:** gzip in the browser before sending. It is skipped for formats that are already compressed (images, video, archives) and when it would save less than 5%. The receiver gets the original file back.
 
-```
-+---------------------------------------------------------------------------------+
-|                                React Web Client                                 |
-|  - Device Radar & Peer List         - Drag & Drop Zone with Chunk Progress      |
-|  - Web Crypto AES-GCM 256 E2EE      - IndexedDB Chunk Store for Resume          |
-|  - Multi-Device Broadcast Engine    - Speedometer, ETA, and Transfer Audit      |
-+------------------------------------+--------------------------------------------+
-                 | WebRTC DataChannel (Direct P2P Data Transfer: 64KB Chunks)
-                 v
-+---------------------------------------------------------------------------------+
-|                                Remote Peer Device                               |
-|  - Receives Chunks & Computes SHA-256 Checksum                                  |
-|  - Local Assembly & Stream Saver to Disk                                        |
-+---------------------------------------------------------------------------------+
-        ^                                                    ^
-        | WebSocket / HTTP REST                              | WebSocket / HTTP REST
-        | (/signal/offer, /signal/answer, /signal/ice)       |
-+-------v----------------------------------------------------v--------------------+
-|                         Node.js Signaling Server                                |
-|  - Lightweight WebSocket & Express Relay (0.0.0.0:3001)                         |
-|  - In-memory Device & Session Registry                                          |
-|  - UDP Broadcast / Multicast LAN Discovery                                      |
-+---------------------------------------------------------------------------------+
-                                      |
-                                      v
-+---------------------------------------------------------------------------------+
-|                     Python Compression & Verification Service                  |
-|  - Batch compression / decompression (gzip, zlib, zip) on port 5000             |
-|  - Integrity checksum calculation (SHA-256)                                     |
-+---------------------------------------------------------------------------------+
-```
+**Library**
+- Received files are kept in the browser (IndexedDB) and survive reloads. They appear in **My Drive**, **Shared with me** and **Recent**, with image previews and checksums.
+
+**Accounts (optional)**
+- **Offline Guest** mode needs no account.
+- Accounts are stored on your own server: PBKDF2-SHA256 with 600,000 iterations, rate-limited sign-in, and sessions that expire after 30 days.
+- An account used on a device before can still sign in there when the server is down. The device keeps only a salted hash, never the password.
 
 ---
 
-## Data Model
+## Quick start
 
-### Device
-```typescript
-interface Device {
-  id: string;               // Unique device UUID
-  name: string;             // Human-readable device label
-  type: 'desktop' | 'mobile' | 'tablet';
-  browser: string;          // Chrome, Firefox, Safari, Edge
-  os: string;               // Windows, macOS, Linux, Android, iOS
-  ip?: string;              // Local subnet IP address
-  status: 'online' | 'busy' | 'offline';
-  lastSeen?: number;
-}
+Requires **Node.js 18 or newer**.
+
+```bash
+npm run setup     # first time: installs server and client dependencies
+npm run dev       # starts the signaling server (3001) and the web app (5173)
 ```
 
-### Transfer
-```typescript
-interface Transfer {
-  id: string;               // Transfer UUID
-  fileName: string;
-  fileSize: number;
-  fileType: string;
-  totalChunks: number;
-  transferredChunks: number;
-  status: 'pending' | 'transferring' | 'paused' | 'completed' | 'failed';
-  direction: 'upload' | 'download';
-  peerId: string;
-  speed: number;            // Bytes per second
-  eta: number;              // Seconds remaining
-  isEncrypted: boolean;     // AES-GCM 256
-  checksum?: string;        // SHA-256 hex digest
-  progressPercent: number;  // 0 - 100
-}
-```
+On Windows you can also double-click `scripts\start-all.bat`.
 
-### Session
-```typescript
-interface Session {
-  id: string;
-  initiatorId: string;
-  receiverId: string;
-  state: 'initiating' | 'connected' | 'closed';
-  createdAt: number;
-  updatedAt: number;
-}
-```
+Then:
+- **This computer:** open http://localhost:5173
+- **Other devices on the same network:** open the `Network` address printed by the client (for example `http://192.168.1.15:5173`), or scan the pairing QR code from the app's header.
+
+Press Ctrl+C to stop everything.
+
+### Good to know
+- **Encryption and the camera QR scanner need a secure page** (HTTPS or `localhost`); this is a browser rule. Other devices that open the app over plain `http://<LAN-IP>` can send and receive normally, but can't encrypt or scan.
+- No STUN/TURN servers are used, so both devices must be able to reach each other directly (same network).
+- Both browsers must stay open while a transfer runs. If one closes, the transfer resumes from where it stopped once both are back.
+- Received files count against the browser's storage quota. The sidebar shows how much is used.
 
 ---
 
-## APIs
+## Scripts
 
-| Endpoint | Method | Description |
-|---|---|---|
-| `/signal/register` | `POST` | Registers a device on the signaling server |
-| `/signal/peers` | `GET` | Returns list of currently discovered active peers |
-| `/signal/offer` | `POST` | Dispatches WebRTC SDP Offer to recipient peer |
-| `/signal/answer` | `POST` | Dispatches WebRTC SDP Answer back to initiator |
-| `/signal/ice-candidate` | `POST` | Relays ICE candidate for NAT traversal / host candidate pairing |
-| `/signal/discovery` | `GET` | Returns list of LAN nodes discovered via UDP beacon |
-| `/api/health` | `GET` | Server health, active devices count, and uptime |
-| `/compress` (port 5000) | `POST` | Compresses binary payload using Python gzip |
-| `/checksum` (port 5000) | `POST` | Returns SHA-256 and MD5 hashes |
+| Command | What it does |
+|---|---|
+| `npm run setup` | Install server and client dependencies |
+| `npm run dev` | Server and client together (`-- --compression` also starts the Python service) |
+| `npm run start:server` / `start:client` | Run one part on its own |
+| `npm run build` | Production build of the client into `client/dist` |
+| `npm run typecheck` | TypeScript check of the client |
+| `npm test` | Signaling smoke test (server must be running) |
+| `npm run test:auth` | Account API test (creates a throwaway account; the output says how to remove it) |
+| `npm run test:compression` | Tests for the optional Python service |
+| `node scripts/reset-password.js <user>` | Change a password, or `--delete <user>`, `--list` (stop the server first) |
 
----
-
-## Quick Start Guide
-
-### 1. Launch All Services (Windows)
-Double-click:
-```cmd
-scripts\start-all.bat
-```
-
-Or run via npm:
-```cmd
-# Terminal 1: Node Signaling Server
-npm.cmd run start:server
-
-# Terminal 2: Python Compression Service
-npm.cmd run start:compression
-
-# Terminal 3: React Web Client
-npm.cmd run start:client
-```
-
-### 2. Access the Application
-- **Local Device**: `http://localhost:5173`
-- **Other Devices on Local Wi-Fi**: Open `http://<YOUR_IP>:5173` (e.g. `http://192.168.1.15:5173`) on your phone, tablet, or another computer.
-- Once opened, both devices will appear in each other's **Device Radar** tab automatically!
+Account data lives in `server/data/` (`users.json`, `sessions.json`). It is git-ignored and must never be committed.
 
 ---
 
-## Verification & Testing
+## Architecture
 
-### 1. Test Python Compression
-```cmd
-python python-compression/test_compression.py
+```
+ Browser A                                                   Browser B
++---------------------------+   WebRTC data channel    +---------------------------+
+| React app                 | <======================> | React app                 |
+|  - transfer engine        |   file chunks, direct    |  - transfer engine        |
+|  - IndexedDB chunk store  |   (never via a server)   |  - IndexedDB chunk store  |
+|  - SHA-256, AES-GCM, gzip |                          |  - SHA-256, AES-GCM, gzip |
++-------------+-------------+                          +-------------+-------------+
+              |  WebSocket: register, peer list,                     |
+              |  offer / answer / ICE candidates                     |
+              v                                                      v
+        +---------------------------------------------------------------+
+        | Node.js signaling server (port 3001)                          |
+        |  - device registry, relays signaling between devices          |
+        |  - accounts API (/api/auth)                                   |
+        |  - UDP beacon on port 41234                                   |
+        +---------------------------------------------------------------+
 ```
 
-### 2. Test Signaling & Discovery APIs
-Ensure signaling server is running (`npm.cmd run start:server`), then run:
-```cmd
-node scripts/test-p2p.js
+The server relays signaling only between registered WebSocket connections and stamps each message with the real sender, so a device can't pretend to be another one.
+
+### Transfer protocol
+
+Control messages are JSON on the data channel; file data is binary frames of `[id length][transfer id][chunk index][payload]` (see `client/src/services/protocol.ts`).
+
+```
+sender                                   receiver
+  MANIFEST (name, size, chunks, crypto) ->
+                                         <- ACCEPT (chunks already held) | REJECT
+  chunks ...                             ->
+  PAUSE / RESUME / CANCEL               <->
+  COMPLETE (SHA-256)                     ->
+                                         <- RECEIVED (ok | error)
 ```
 
-### 3. Verify Production Build
-```cmd
-cd client && npm.cmd run build
+### Server API
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/health` | Status, uptime, number of online devices |
+| `GET /api/info` | Hostname, ports and LAN addresses (used to build pairing links) |
+| `POST /api/auth/register`, `/login`, `/logout`, `GET /api/auth/me` | Accounts |
+| `GET /signal/peers` | Devices currently online |
+| `GET /signal/discovery` | Other servers heard via the UDP beacon |
+| WebSocket `/` | `register`, `heartbeat`, `offer`, `answer`, `ice-candidate` → server sends `registered`, `peer-list`, `replaced` |
+
+### Project layout
+
+```
+client/                React + Vite + TypeScript + Tailwind web app
+  src/services/        webrtc (transfer engine), protocol, signaling, storage (IndexedDB),
+                       crypto, compression, auth
+  src/components/      UI
+server/                Express + ws signaling server, accounts, UDP discovery
+scripts/               dev launcher, tests, account maintenance
+python-compression/    Optional standalone compression/checksum service (port 5050);
+                       the web app compresses in the browser and does not need it
 ```
 
 ---
 
-## Resume Highlights
-- **Implemented WebRTC P2P networking**: Built zero-cloud direct browser data channel transfer engine with chunking, backpressure control, and binary DataView framing.
-- **Designed offline-first architecture**: Developed decentralized local network discovery (UDP beaconing) and IndexedDB chunk persistence enabling pause, resume, and multi-device broadcast.
+## Resume highlights
+- **WebRTC peer-to-peer transfer engine:** direct browser-to-browser data channels with binary framing, backpressure, offer-collision handling and automatic recovery of stalled connections.
+- **Offline-first design:** chunks persisted to IndexedDB for pause/resume across reloads, end-to-end SHA-256 verification, optional AES-256-GCM encryption and in-browser compression; works on a LAN with no internet.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

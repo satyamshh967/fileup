@@ -123,6 +123,8 @@ async function runAuthTests() {
   console.log('\n========================================================');
   console.log('     [PASS] All Authentication Tests Succeeded!');
   console.log('========================================================\n');
+  console.log(`Note: this created the account "${newUsername}". To remove it, stop the server and run:`);
+  console.log(`  node scripts/reset-password.js --delete ${newUsername}\n`);
 }
 
 runAuthTests().catch(err => {

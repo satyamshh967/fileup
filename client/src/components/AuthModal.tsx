@@ -61,7 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (isRegister) {
         if (!name.trim()) throw new Error('Please enter your full name');
         if (!email.trim() || !email.includes('@')) throw new Error('Please enter a valid email address');
-        if (password.length < 6) throw new Error('Password must be at least 6 characters');
+        if (password.length < 8) throw new Error('Password must be at least 8 characters');
         if (password !== confirmPassword) throw new Error('Passwords do not match');
 
         const user = await authService.register(username, name, email, password, avatarColor);
@@ -126,7 +126,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Satyam Sharma"
+                    placeholder="Your name"
                     className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                   />
                 </div>
@@ -143,7 +143,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder={isRegister ? "satyam" : "satyam or satyam@offline.p2p"}
+                  placeholder={isRegister ? "username" : "Username or email"}
                   className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                 />
               </div>
@@ -158,7 +158,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="satyam@offline.p2p"
+                    placeholder="you@example.com"
                     className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                   />
                 </div>

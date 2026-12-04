@@ -1,23 +1,26 @@
 @echo off
-title FILEUP - Offline-First P2P File Sharing System
-color 0b
+rem Double-click launcher for Windows. Same as running "npm run dev" in the project folder.
+title Offline P2P File Sharing
+cd /d "%~dp0.."
 
-echo ==============================================================
-echo   FILEUP: Offline-First Peer-to-Peer File Sharing System
-echo ==============================================================
+if not exist "server\node_modules" goto setup
+if not exist "client\node_modules" goto setup
+goto run
+
+:setup
+echo Installing dependencies (first run only)...
+call npm run setup || goto failed
+
+:run
+echo Starting the signaling server (port 3001) and web client (port 5173)...
+echo Open http://localhost:5173 here, or the "Network" address on other devices.
+echo Press Ctrl+C to stop.
 echo.
-echo [1/3] Starting Python Compression Service (Port 5000)...
-start "Python Compression" cmd /k "python python-compression\compression_service.py"
+call npm run dev
+goto end
 
-echo [2/3] Starting Node.js Signaling & UDP Discovery Server (Port 3001)...
-start "Node Signaling Server" cmd /k "node server\src\server.js"
+:failed
+echo Setup failed. Make sure Node.js 18 or newer is installed.
 
-echo [3/3] Starting React Web Client (Port 5173)...
-start "React P2P Client" cmd /k "cd client && npm.cmd run dev"
-
-echo.
-echo All services launched!
-echo Open your browser at: http://localhost:5173
-echo Or open on your mobile/tablet on LAN at: http://<YOUR_LAN_IP>:5173
-echo.
+:end
 pause
