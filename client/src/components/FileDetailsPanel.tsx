@@ -18,6 +18,9 @@ import {
   Check
 } from 'lucide-react';
 import { SharedFileItem } from '../types';
+import { cryptoService } from '../services/crypto';
+import { CHUNK_SIZE } from '../services/protocol';
+import { formatRelativeTime } from '../utils/format';
 
 interface FileDetailsPanelProps {
   isOpen: boolean;
@@ -28,6 +31,7 @@ interface FileDetailsPanelProps {
   onDownload?: (file: SharedFileItem) => void;
   onToggleStar?: (fileId: string) => void;
   isStarred?: boolean;
+  onChecksumComputed?: (fileId: string, checksum: string) => void;
 }
 
 export const FileDetailsPanel: React.FC<FileDetailsPanelProps> = ({
@@ -38,11 +42,13 @@ export const FileDetailsPanel: React.FC<FileDetailsPanelProps> = ({
   onDelete,
   onDownload,
   onToggleStar,
-  isStarred = false
+  isStarred = false,
+  onChecksumComputed
 }) => {
   const [activeTab, setActiveTab] = useState<'details' | 'activity'>('details');
   const [isAvailableOffline, setIsAvailableOffline] = useState<boolean>(true);
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
+  const [hashing, setHashing] = useState<boolean>(false);
 
   if (!isOpen || !file) return null;
 
@@ -75,13 +81,24 @@ export const FileDetailsPanel: React.FC<FileDetailsPanelProps> = ({
     }
   };
 
-  const totalChunks = Math.ceil(file.size / (64 * 1024));
-  const fileHash = `sha256-${(file.name + file.size).split('').reduce((a, b) => ((a << 5) - a + b.charCodeAt(0)) | 0, 0).toString(16).padStart(8, '0')}e91b`;
+  const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+  const fileHash = file.checksum;
 
   const handleCopyHash = () => {
+    if (!fileHash) return;
     navigator.clipboard.writeText(fileHash);
     setCopiedHash(true);
     setTimeout(() => setCopiedHash(false), 2000);
+  };
+
+  const handleComputeHash = async () => {
+    if (!file.fileObj || hashing) return;
+    setHashing(true);
+    try {
+      onChecksumComputed?.(file.id, await cryptoService.sha256Blob(file.fileObj));
+    } finally {
+      setHashing(false);
+    }
   };
 
   return (
@@ -229,32 +246,42 @@ export const FileDetailsPanel: React.FC<FileDetailsPanelProps> = ({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">P2P Chunks</span>
-                    <span className="font-medium text-slate-800">{totalChunks} chunks (64 KB)</span>
+                    <span className="font-medium text-slate-800">{totalChunks} chunks ({CHUNK_SIZE / 1024} KB)</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Owner</span>
-                    <span className="font-medium text-slate-800">Local Device</span>
+                    <span className="text-slate-400">Source</span>
+                    <span className="font-medium text-slate-800 truncate max-w-[60%] text-right">{file.receivedFrom ? `Received from ${file.receivedFrom}` : 'Added by you'}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Modified</span>
-                    <span className="font-medium text-slate-800">{file.uploadedAt}</span>
+                    <span className="text-slate-400">Added</span>
+                    <span className="font-medium text-slate-800" title={new Date(file.addedAt).toLocaleString()}>{formatRelativeTime(file.addedAt)}</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Encryption</span>
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      AES-GCM 256
+                    <span className="text-slate-400">Stored</span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-50 text-slate-600 border border-slate-200">
+                      On this device
                     </span>
                   </div>
                   <div className="pt-1 flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">SHA-256</span>
-                    <button
-                      onClick={handleCopyHash}
-                      className="font-mono text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
-                      title="Copy SHA-256 Checksum"
-                    >
-                      <span>{fileHash.substring(0, 14)}...</span>
-                      {copiedHash ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                    </button>
+                    {fileHash ? (
+                      <button
+                        onClick={handleCopyHash}
+                        className="font-mono text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                        title={`Copy SHA-256: ${fileHash}`}
+                      >
+                        <span>{fileHash.substring(0, 14)}…</span>
+                        {copiedHash ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleComputeHash}
+                        disabled={!file.fileObj || hashing}
+                        className="text-blue-600 hover:text-blue-800 font-semibold cursor-pointer disabled:text-slate-400"
+                      >
+                        {hashing ? 'Computing…' : 'Compute'}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -268,21 +295,20 @@ export const FileDetailsPanel: React.FC<FileDetailsPanelProps> = ({
               <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
                 <div className="relative">
                   <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-white"></div>
-                  <p className="text-xs font-bold text-slate-800">File staged for P2P</p>
-                  <p className="text-[11px] text-slate-400">{file.uploadedAt}</p>
+                  <p className="text-xs font-bold text-slate-800">
+                    {file.receivedFrom ? `Received from ${file.receivedFrom}` : 'Added on this device'}
+                  </p>
+                  <p className="text-[11px] text-slate-400">{new Date(file.addedAt).toLocaleString()}</p>
                 </div>
-
-                <div className="relative">
-                  <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-white"></div>
-                  <p className="text-xs font-bold text-slate-800">SHA-256 Checksum generated</p>
-                  <p className="text-[11px] text-slate-400">Bit-integrity validated</p>
-                </div>
-
-                <div className="relative">
-                  <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-purple-500 ring-4 ring-white"></div>
-                  <p className="text-xs font-bold text-slate-800">IndexedDB chunk cache ready</p>
-                  <p className="text-[11px] text-slate-400">Offset resumption enabled</p>
-                </div>
+                {file.checksum && (
+                  <div className="relative">
+                    <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-white"></div>
+                    <p className="text-xs font-bold text-slate-800">
+                      {file.receivedFrom ? 'SHA-256 verified on arrival' : 'SHA-256 computed'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 font-mono break-all">{file.checksum}</p>
+                  </div>
+                )}
               </div>
             </div>
           )}

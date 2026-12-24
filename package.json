@@ -1,13 +1,23 @@
 {
   "name": "offline-first-peer-to-peer-file-sharing-system",
   "version": "1.0.0",
-  "description": "Offline-First Peer-to-Peer File Sharing System using WebRTC, Node.js Signaling, UDP Discovery, and Python Compression",
+  "private": true,
+  "description": "Offline-first peer-to-peer file sharing over the local network using WebRTC, a Node.js signaling server and UDP discovery",
   "scripts": {
+    "setup": "npm --prefix server install && npm --prefix client install",
+    "dev": "node scripts/dev.js",
+    "start": "node scripts/dev.js",
     "start:server": "node server/src/server.js",
-    "start:client": "npm.cmd --prefix client run dev",
+    "start:client": "npm --prefix client run dev",
     "start:compression": "python python-compression/compression_service.py",
-    "test:compression": "python python-compression/test_compression.py",
-    "test:e2e": "node scripts/test-p2p.js"
+    "build": "npm --prefix client run build",
+    "typecheck": "npm --prefix client run typecheck",
+    "test": "node scripts/test-p2p.js",
+    "test:auth": "node scripts/test-auth.js",
+    "test:compression": "python python-compression/test_compression.py"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "keywords": [
     "webrtc",
@@ -18,6 +28,6 @@
     "resumable-transfers",
     "udp-discovery"
   ],
-  "author": "Antigravity",
+  "author": "Satyam Sharma",
   "license": "MIT"
 }

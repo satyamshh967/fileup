@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { 
   X, 
   UploadCloud, 
@@ -22,6 +22,8 @@ interface FileDropzoneModalProps {
   activeTransfers: Transfer[];
   onStartTransfer: (files: File[], targetPeerIds: string[], useCompression: boolean) => void;
   isEncrypted: boolean;
+  /** Files dropped onto the window before the modal opened. */
+  initialFiles?: File[];
 }
 
 export const FileDropzoneModal: React.FC<FileDropzoneModalProps> = ({
@@ -31,13 +33,22 @@ export const FileDropzoneModal: React.FC<FileDropzoneModalProps> = ({
   selectedDeviceIds: initialSelectedIds,
   activeTransfers,
   onStartTransfer,
-  isEncrypted
+  isEncrypted,
+  initialFiles
 }) => {
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [selectedPeerIds, setSelectedPeerIds] = useState<string[]>(initialSelectedIds);
-  const [usePythonCompression, setUsePythonCompression] = useState<boolean>(false);
+  const [useCompression, setUseCompression] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // The component stays mounted while closed, so start every opening from the current props.
+  useEffect(() => {
+    if (!isOpen) return;
+    setSelectedPeerIds(initialSelectedIds.filter((id) => devices.some((d) => d.id === id)));
+    setStagedFiles(initialFiles ?? []);
+    setIsDragging(false);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -87,7 +98,7 @@ export const FileDropzoneModal: React.FC<FileDropzoneModalProps> = ({
 
   const handleSend = () => {
     if (stagedFiles.length === 0 || selectedPeerIds.length === 0) return;
-    onStartTransfer(stagedFiles, selectedPeerIds, usePythonCompression);
+    onStartTransfer(stagedFiles, selectedPeerIds, useCompression);
     setStagedFiles([]);
     onClose();
   };
@@ -307,22 +318,22 @@ export const FileDropzoneModal: React.FC<FileDropzoneModalProps> = ({
             )}
           </div>
 
-          {/* Python Compression Toggle */}
+          {/* Compression Toggle */}
           <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
                 <Archive className="w-4 h-4" />
               </div>
               <div>
-                <p className="text-xs font-bold text-slate-800">Python Compression Service</p>
-                <p className="text-[10px] text-slate-400">Pre-compress payload before WebRTC streaming</p>
+                <p className="text-xs font-bold text-slate-800">Compress before sending</p>
+                <p className="text-[10px] text-slate-400">Gzip in the browser; the receiver gets the original file back. Skipped for already-compressed formats.</p>
               </div>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input
                 type="checkbox"
-                checked={usePythonCompression}
-                onChange={(e) => setUsePythonCompression(e.target.checked)}
+                checked={useCompression}
+                onChange={(e) => setUseCompression(e.target.checked)}
                 className="sr-only peer"
               />
               <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>

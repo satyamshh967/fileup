@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Lock, Key, X, Eye, EyeOff, Check } from 'lucide-react';
 import { cryptoService } from '../services/crypto';
+import { isSecureCryptoAvailable } from '../services/webrtc';
 
 interface EncryptionModalProps {
   isOpen: boolean;
@@ -15,15 +16,16 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
   isEncrypted,
   setIsEncrypted
 }) => {
-  const [passphrase, setPassphrase] = useState<string>(cryptoService.getPassphrase());
+  const [passphrase, setPassphrase] = useState<string>(cryptoService.getPassphrase() ?? '');
+  const secure = isSecureCryptoAvailable();
   const [showPass, setShowPass] = useState<boolean>(false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
 
   if (!isOpen) return null;
 
   const handleSave = async () => {
-    if (passphrase.trim().length < 6) return;
-    await cryptoService.setPassphrase(passphrase.trim());
+    if (!secure || passphrase.trim().length < 8) return;
+    cryptoService.setPassphrase(passphrase.trim());
     setIsEncrypted(true);
     setSavedSuccess(true);
     setTimeout(() => {
@@ -33,12 +35,8 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
   };
 
   const generateRandomKey = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
-    let key = '';
-    for (let i = 0; i < 16; i++) {
-      key += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    setPassphrase(key);
+    setPassphrase(cryptoService.generatePassphrase());
+    setShowPass(true);
   };
 
   return (
@@ -61,8 +59,14 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
 
         <div className="p-6 space-y-4">
           <div className="p-3 bg-blue-50/60 rounded-2xl border border-blue-100 text-xs text-blue-900 leading-relaxed">
-            All chunks are ciphered locally on your device with an ephemeral 96-bit IV before transmission over WebRTC Data Channels. Remote peers must share the same passphrase to decrypt.
+            Each file gets its own AES-256-GCM key, derived from this passphrase and a random salt. Share the passphrase with the receiver in person; it is never sent over the network and is forgotten when you close the tab.
           </div>
+
+          {!secure && (
+            <div className="p-3 bg-amber-50 rounded-2xl border border-amber-200 text-xs text-amber-900 leading-relaxed">
+              This page was opened over plain HTTP on a network address, so the browser blocks its encryption API. Open the app on <strong>localhost</strong> or over <strong>HTTPS</strong> to encrypt files.
+            </div>
+          )}
 
           <div>
             <label className="text-xs font-bold text-slate-700 mb-1.5 block">Shared Encryption Passphrase</label>
@@ -72,7 +76,7 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
                 type={showPass ? 'text' : 'password'}
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
-                placeholder="Enter secret passphrase (min 6 chars)..."
+                placeholder="Enter secret passphrase (min 8 chars)..."
                 className="w-full h-11 pl-10 pr-20 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
               />
               <button
@@ -97,6 +101,8 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                cryptoService.setPassphrase(null);
+                setPassphrase('');
                 setIsEncrypted(false);
                 onClose();
               }}
@@ -116,7 +122,7 @@ export const EncryptionModal: React.FC<EncryptionModalProps> = ({
           </button>
           <button
             onClick={handleSave}
-            disabled={passphrase.trim().length < 6}
+            disabled={!secure || passphrase.trim().length < 8}
             className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-blue-600/30 disabled:opacity-50 cursor-pointer transition-all"
           >
             {savedSuccess ? (

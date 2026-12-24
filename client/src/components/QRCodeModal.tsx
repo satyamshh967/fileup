@@ -21,6 +21,8 @@ interface QRCodeModalProps {
   localDevice: Device;
   file?: SharedFileItem | null;
   isEncrypted: boolean;
+  /** URL another device opens to load the app from this LAN host and pair with this device. */
+  pairingUrl: string;
 }
 
 export const QRCodeModal: React.FC<QRCodeModalProps> = ({
@@ -28,7 +30,8 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
   onClose,
   localDevice,
   file,
-  isEncrypted
+  isEncrypted,
+  pairingUrl
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
@@ -37,16 +40,7 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
-    // Build pairing/share payload
-    const host = window.location.hostname;
-    const port = window.location.port ? `:${window.location.port}` : '';
-    const protocol = window.location.protocol;
-    
-    let url = `${protocol}//${host}${port}/?peer=${localDevice.id}`;
-    if (file) {
-      url += `&file=${file.id}&name=${encodeURIComponent(file.name)}&size=${file.size}`;
-    }
-
+    const url = pairingUrl;
     setShareUrl(url);
 
     // Generate high-resolution QR Code
@@ -63,7 +57,9 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
     }).catch(err => {
       console.error('[QR] Failed to generate QR:', err);
     });
-  }, [isOpen, file, localDevice]);
+  }, [isOpen, pairingUrl]);
+
+  const isLocalOnly = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(shareUrl);
 
   if (!isOpen) return null;
 
@@ -149,8 +145,14 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
           </div>
 
           <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
-            Point any phone camera or another laptop's Drive P2P scanner at this code to begin instant transfer on this Wi-Fi.
+            Scan with the other device's camera while it is on the same Wi-Fi. It opens the app and pairs with this device{file ? ', then you can send the file' : ''}.
           </p>
+
+          {isLocalOnly && (
+            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 max-w-xs">
+              This address only works on this computer. Start the server so the app can find your network address, or open the app via your LAN IP.
+            </p>
+          )}
 
           {/* URL text */}
           <div className="w-full flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1.5 pl-3">

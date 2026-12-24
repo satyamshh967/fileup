@@ -172,7 +172,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
         if (code && code.data) {
           handleCodeDetected(code.data);
         } else {
-          alert('No valid QR code found in the selected image. Please try another.');
+          setCameraError('No QR code found in that image. Try a sharper photo.');
         }
       }
     };

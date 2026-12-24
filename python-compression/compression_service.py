@@ -1,7 +1,7 @@
 """
 Python Compression & Optimization Service for FileUp P2P.
 Provides fast chunk compression, folder packaging, and SHA-256 verification.
-Works standalone or as a lightweight microservice on port 5000.
+Works standalone or as a lightweight microservice on port 5050.
 """
 
 import sys
