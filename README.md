@@ -6,6 +6,15 @@ File data goes straight from one browser to the other over a WebRTC data channel
 
 ---
 
+## TL;DR
+
+- **What it is:** A web app for sending files directly between devices on the same network, with no cloud storage or internet needed.
+- **What I built:** Device discovery and QR pairing, a WebRTC transfer engine with 60 KB chunks and backpressure, pause/resume that survives page reloads, and optional AES-256-GCM encryption.
+- **Stack:** Node.js, WebRTC, TypeScript, React
+- **Where to look first:** the Quick start below, then `client/src/services/webrtc.ts`.
+
+---
+
 ## Features
 
 **Finding devices**
