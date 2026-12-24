@@ -16,7 +16,8 @@ export default defineConfig({
       },
       '/api': {
         target: 'http://localhost:3001',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true // pass the real client IP (used for login rate limiting)
       },
       '/compression': {
         target: 'http://localhost:5050',
@@ -35,7 +36,8 @@ export default defineConfig({
       },
       '/api': {
         target: 'http://localhost:3001',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true // pass the real client IP (used for login rate limiting)
       },
       '/compression': {
         target: 'http://localhost:5050',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   X, 
   Users, 
@@ -41,6 +41,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [encrypted, setEncrypted] = useState<boolean>(defaultEncrypted);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [broadcastMode, setBroadcastMode] = useState<boolean>(false);
+
+  // Reset per file/opening; the component stays mounted between uses.
+  useEffect(() => {
+    if (!isOpen) return;
+    setSelectedPeers([]);
+    setBroadcastMode(false);
+    setEncrypted(defaultEncrypted);
+  }, [isOpen, file?.id]);
 
   if (!isOpen || !file) return null;
 

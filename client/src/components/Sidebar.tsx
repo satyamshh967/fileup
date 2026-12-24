@@ -35,6 +35,8 @@ interface SidebarProps {
   activeTransfersCount: number;
   isEncrypted: boolean;
   totalTransferredBytes: number;
+  /** Browser storage used by this app and the quota available to it. */
+  storageUsage?: { usage: number; quota: number } | null;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -51,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTransfersCount,
   isEncrypted,
   totalTransferredBytes,
+  storageUsage,
   isMobileOpen = false,
   onCloseMobile
 }) => {
@@ -258,21 +261,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center justify-between text-xs font-medium text-slate-700">
               <span className="flex items-center gap-1.5">
                 <HardDrive className="w-3.5 h-3.5 text-slate-400" />
-                <span>Offline Cache</span>
+                <span>Stored on this device</span>
               </span>
-              <span className="font-bold text-slate-900">{formatSize(totalTransferredBytes)}</span>
+              <span className="font-bold text-slate-900">{formatSize(storageUsage?.usage ?? 0)}</span>
             </div>
 
             <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
               <div 
                 className="h-full bg-blue-600 rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(15, (totalTransferredBytes / (1024 * 1024 * 1024)) * 10))}%` }}
+                style={{ width: `${storageUsage && storageUsage.quota > 0 ? Math.max(2, Math.min(100, (storageUsage.usage / storageUsage.quota) * 100)) : 0}%` }}
               />
             </div>
             
             <div className="flex justify-between items-center text-[10px] text-slate-400">
-              <span>IndexedDB Cache</span>
-              <span className="text-emerald-600 font-bold">100% Offline</span>
+              <span>{storageUsage?.quota ? `of ${formatSize(storageUsage.quota)} available` : 'Browser storage'}</span>
+              <span className="text-slate-500 font-semibold" title="Total bytes sent and received this session">
+                {formatSize(totalTransferredBytes)} moved
+              </span>
             </div>
           </div>
 
